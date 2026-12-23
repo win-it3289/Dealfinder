@@ -17,7 +17,7 @@ import express from "express";
 import { readFileSync, existsSync } from "node:fs";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { linkFor, pageKind, productUrl, readPage, storeSearch } from "./links.js";
+import { pageKind, productUrl, storeSearch } from "./links.js";
 
 // ---------- Config (.env file or environment) ----------
 if (existsSync(".env")) {
@@ -236,7 +236,7 @@ function tidyTitle(t) {
 }
 
 // Split a store search/category page into individual products.
-function parseListingPage(text, page, R, links = []) {
+function parseListingPage(text, page, R) {
   const sym = escRe(R.symbol);
   const price = `${sym}\\s?([\\d,]+(?:\\.\\d{2})?)`;
   const patterns = [
@@ -250,21 +250,19 @@ function parseListingPage(text, page, R, links = []) {
   for (const re of patterns) {
     let last = 0;
     for (const m of text.matchAll(re)) {
-      const from = last;
       const before = text.slice(Math.max(last, m.index - 320), m.index);
       last = m.index + m[0].length;
       const parts = before.split(BOUNDARY);
       const title = cleanTitle(parts[parts.length - 1]);
       if (title.length < 15 || /class=|&lt;|&gt;/.test(title)) continue;
       if (/currently unavailable/i.test(parts[parts.length - 1])) continue;
-      const direct = linkFor(title, links, { from, titleAt: m.index - parts[parts.length - 1].length, ratingAt: m.index, to: last });
       const p = num(m[4]);
       const mrp = m[5] ? num(m[5]) : null;
       out.push({
         title,
         platform: page.platform,
-        url: direct || storeSearch(page.url, title),
-        direct: Boolean(direct),
+        url: storeSearch(page.url, title), // Tavily's copy of a search page has no links to the products on it
+        direct: false,
         price: p > 0 ? p : null,
         mrp: mrp && mrp > p ? mrp : null,
         rating: Number(m[1]),
@@ -566,7 +564,7 @@ app.post("/api/search", async (req, res) => {
           query: s.q,
           search_depth: "basic",
           max_results: s.kind === "listing" ? 8 : 6,
-          include_raw_content: s.kind === "listing" ? "markdown" : false,
+          include_raw_content: s.kind === "listing" ? "text" : false,
           country: R.country,
           ...(s.domains ? { include_domains: s.domains } : {}),
         }).then((rs) => rs.map((r) => ({ ...r, kind: s.kind }))),
@@ -576,7 +574,7 @@ app.post("/api/search", async (req, res) => {
 
     // 3. Read every page into individual listings.
     const seenUrl = new Set();
-    const seenTitle = new Set();
+    const seenTitle = new Map();
     const listings = [];
     const reviews = [];
     for (const r of results.flat()) {
@@ -586,13 +584,19 @@ app.post("/api/search", async (req, res) => {
       const page = { url: r.url, title: r.title, platform: platformOf(r.url) };
       const kind = pageKind(r.url);
       if (kind === "other") continue; // a store's home or category page isn't a product
-      const { text, links } = readPage(r.raw_content || r.content, r.url);
+      const text = squash(`${r.raw_content || r.content || ""}`);
       send({ type: "fetch", text: r.url });
-      const found = kind === "search" ? parseListingPage(text, page, R, links) : [parseProductPage(text, page, R)];
+      const found = kind === "search" ? parseListingPage(text, page, R) : [parseProductPage(text, page, R)];
       for (const l of found) {
-        const key = `${l.platform}|${l.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 50)}`;
-        if (seenTitle.has(key)) continue;
-        seenTitle.add(key);
+        const name = l.title.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const key = `${l.platform}|${name.slice(0, 50)}`;
+        const same = seenTitle.get(key);
+        if (same) {
+          // Already listed from a search page. If this is that exact item's own page, take its address.
+          if (!same.l.direct && l.direct && same.name === name) Object.assign(same.l, { url: l.url, direct: true });
+          continue;
+        }
+        seenTitle.set(key, { l, name });
         listings.push(l);
       }
     }
