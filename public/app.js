@@ -14,6 +14,7 @@ try { passcode = localStorage.getItem("df-passcode") || ""; } catch {}
 function showLock(msg) {
   $("lock").hidden = false;
   $("form").hidden = true;
+  $("intro").hidden = true;
   $("lockError").textContent = msg || "";
   $("lockError").hidden = !msg;
 }
@@ -28,6 +29,7 @@ $("lock").addEventListener("submit", async (e) => {
   try { localStorage.setItem("df-passcode", passcode); } catch {}
   $("lock").hidden = true;
   $("form").hidden = false;
+  $("intro").hidden = false;
 });
 
 // ---------- Setup ----------
@@ -47,7 +49,7 @@ fetch("/api/health")
       $("setup").innerHTML = `<strong>Finish setup</strong><ul>${todo.map((t) => `<li>${t}</li>`).join("")}</ul>`;
       $("setup").hidden = false;
     }
-    $("modelTag").textContent = `${h.online ? "AI: " : "Runs locally on "}${h.model}`;
+    $("modelTag").textContent = `${h.online ? "Trust checks by " : "Runs locally on "}${h.model}`;
   })
   .catch(() => {
     clearTimeout(waking);
@@ -61,12 +63,25 @@ fetch("/api/regions")
       const saved = localStorage.getItem("df-region");
       if (saved && regions.includes(saved)) $("region").value = saved;
     } catch {}
+    updateFilterSummary();
   })
   .catch(() => {});
 $("region").addEventListener("change", (e) => {
   try { localStorage.setItem("df-region", e.target.value); } catch {}
 });
-$("minRating").addEventListener("input", (e) => ($("ratingOut").textContent = Number(e.target.value).toFixed(1)));
+function updateFilterSummary() {
+  const rating = Number($("minRating").value).toFixed(1);
+  $("ratingOut").textContent = rating;
+  const budget = $("maxBudget").value ? `, up to ${Number($("maxBudget").value).toLocaleString()}` : "";
+  $("filterSummary").textContent = `${$("region").value || "India"}, ${rating}+ stars, ${Number($("minReviews").value) || 0}+ ratings${budget}`;
+}
+document.querySelector(".filters").addEventListener("input", updateFilterSummary);
+updateFilterSummary();
+document.querySelector(".ideas").addEventListener("click", (e) => {
+  if (e.target.tagName !== "BUTTON") return;
+  $("query").value = e.target.textContent;
+  $("query").focus();
+});
 
 // ---------- Image input (click, drag & drop, or paste) ----------
 const MAX_SIDE = 1400; // downscale big photos before upload
@@ -124,6 +139,7 @@ $("form").addEventListener("submit", async (e) => {
   $("results").innerHTML = "";
   $("log").innerHTML = "";
   $("progress").hidden = false;
+  document.body.classList.add("searched");
   setStatus("Starting…");
 
   try {
@@ -198,71 +214,73 @@ function prettyUrl(u) { try { const x = new URL(u); return x.hostname.replace(/^
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? esc(u) : "#");
 
-function render(data, done = true) {
-  const out = [];
-  out.push(`<div class="card summary">
-    <h2>${esc(data.product_identified)}</h2>
-    <p>${esc(data.search_summary)}</p>
-    ${data.caveats ? `<p>⚠ ${esc(data.caveats)}</p>` : ""}
-  </div>`);
+const REVIEWS = { high: ["good", "Reviews look real"], medium: ["", "Reviews look mixed"], low: ["bad", "Reviews look fake"] };
 
+function render(data, done = true) {
   const good = data.offers.filter((o) => o.meets_criteria);
   const pending = data.offers.filter((o) => o.pending);
   const weak = data.offers.filter((o) => !o.meets_criteria && !o.pending);
-  // "Best value" only once no cheaper listing is still being checked.
+  // Name a winner only once no cheaper listing is still being checked.
   const cheapestPending = Math.min(...pending.map((o) => o.price ?? Infinity));
-  const bestConfirmed = good[0] && (good[0].price ?? Infinity) <= cheapestPending;
+  const winner = good[0] && (good[0].price ?? Infinity) <= cheapestPending ? good[0] : null;
+  const others = winner ? good.slice(1) : good;
 
-  out.push(`<div class="section-title">Meets all benchmarks · ${good.length}</div>`);
-  if (!good.length && done) out.push(`<div class="card meta">No offer passed every benchmark. Try lowering the minimum rating/reviews, or a broader description.</div>`);
-  if (!good.length && !done) out.push(`<div class="card meta">Checking the cheapest listings first…</div>`);
-  good.forEach((o, i) => out.push(offerCard(o, i === 0 && bestConfirmed)));
+  const out = [`<div class="found"><h2>${esc(data.product_identified)}</h2><p>${esc(data.search_summary)}</p></div>`];
+  if (winner) out.push(winnerTag(winner, good[1]));
+  else if (done) out.push(`<div class="panel">Nothing passed every check. Lower the rating or number of ratings in Filters, or describe the item more broadly.</div>`);
 
-  if (pending.length) {
-    out.push(`<div class="section-title">Checking seller trust &amp; reviews · ${pending.length}</div>`);
-    pending.forEach((o) => out.push(offerCard(o, false)));
-  }
-
-  if (weak.length) {
-    out.push(`<div class="section-title">Found but falls short · ${weak.length}</div>`);
-    weak.forEach((o) => out.push(offerCard(o, false)));
-  }
+  if (others.length) out.push(`<h2 class="group">${winner ? "Also pakka" : "Passed so far"}</h2>`, ...others.map(offerRow));
+  if (pending.length) out.push(`<h2 class="group">Checking sellers and reviews</h2>`, ...pending.map(offerRow));
+  if (weak.length) out.push(`<h2 class="group">Didn't make the cut</h2>`, ...weak.map(offerRow));
   if (data.rejected?.length) {
-    out.push(`<div class="section-title">Cheaper listings we rejected · ${data.rejected.length}</div>
-      <div class="card rejected"><ul>${data.rejected
-        .map((r) => `<li><a href="${safeUrl(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a> · ${esc(r.platform)} · ${esc(r.price_display)} — <span class="why">${esc(r.reason)}</span></li>`)
-        .join("")}</ul></div>`);
+    out.push(`<h2 class="group">Cheaper, but we'd skip these</h2><ul class="rejects">${data.rejected
+      .map((r) => `<li><s>${esc(r.price_display)}</s><a class="clamp" href="${safeUrl(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a><span class="why">${esc(sentence(r.reason))}</span></li>`)
+      .join("")}</ul>`);
   }
-  out.push(`<p class="meta" style="text-align:center;margin-top:18px">Prices and ratings change often. Check the final price on the store before buying.</p>`);
+  out.push(`<p class="note">${esc(data.caveats)} Prices change often, so check the store before you buy.</p>`);
+  $("results").classList.toggle("settled", done);
   $("results").innerHTML = out.join("");
 }
 
-function offerCard(o, best) {
-  const authClass = { high: "good", medium: "mid", low: "bad" }[o.review_authenticity] || "";
-  const trust = o.trust_score == null ? null : Math.max(0, Math.min(100, Math.round(o.trust_score)));
-  const tags = [
-    best ? `<span class="tag best">Best value</span>` : "",
-    o.rating != null ? `<span class="tag ${o.rating >= 4 ? "good" : "mid"}">★ ${o.rating}${o.review_count != null ? ` · ${o.review_count.toLocaleString()} ratings` : ""}</span>` : "",
-    o.pending
-      ? `<span class="tag checking"><span class="dot"></span>Checking trust &amp; reviews</span>`
-      : `<span class="tag ${authClass}">Reviews: ${esc(o.review_authenticity || "unknown")} authenticity</span>`,
-    trust != null ? `<span class="tag">Trust ${trust}<span class="bar"><i style="width:${trust}%"></i></span></span>` : "",
-    o.is_off_brand ? `<span class="tag">Off-brand · ${esc(o.brand)}</span>` : `<span class="tag">${esc(o.brand)}</span>`,
-  ].join("");
-  const list = (arr) => (arr?.length ? `<ul>${arr.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
-  return `<article class="card offer ${best ? "best" : ""} ${o.pending ? "pending" : o.meets_criteria ? "" : "fail"}">
-    <div>
-      <h3><a href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a></h3>
-      <div class="meta">${esc(o.platform)}${o.seller ? ` · sold by ${esc(o.seller)}` : ""}</div>
-    </div>
+const sentence = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
+const store = (o) => `${esc(o.platform)}${o.seller ? `, sold by ${esc(o.seller)}` : ""}`;
+function facts(o) {
+  const [cls, text] = REVIEWS[o.review_authenticity] || ["", "Reviews not checked"];
+  return `<ul class="facts">
+    ${o.rating != null ? `<li>★ ${o.rating}${o.review_count != null ? ` from ${o.review_count.toLocaleString()}` : ""}</li>` : ""}
+    ${o.pending ? "<li>Checking…</li>" : `<li class="${cls}">${text}</li>`}
+    ${o.trust_score != null ? `<li>Trust ${o.trust_score}/100</li>` : ""}
+    ${o.is_off_brand ? "<li>Lesser-known brand</li>" : ""}
+  </ul>`;
+}
+const why = (o) => (o.authenticity_notes ? `<details class="more"><summary>What we checked</summary><p>${esc(o.authenticity_notes)}</p></details>` : "");
+
+function winnerTag(o, next) {
+  const gap = next ? next.price - o.price : 0;
+  const saving = gap > 0 ? `${o.price_display.replace(/[\d.,\s]+/, "")}${gap.toLocaleString(undefined, { maximumFractionDigits: 2 })} less than the next one that passed` : "The cheapest one that passed";
+  return `<article class="winner">
+    <span class="stamp">Pakka</span>
     <div class="price">${esc(o.price_display)}</div>
-    <a class="go" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer">View on ${esc(o.platform)} →</a>
-    <div class="tags">${tags}</div>
-    <p class="verdict">${esc(o.verdict)}</p>
-    <details><summary>Why we trust (or don't trust) this</summary>
-      <p>${esc(o.authenticity_notes)}</p>
-      ${o.pros?.length ? `<strong>Pros</strong>${list(o.pros)}` : ""}
-      ${o.cons?.length ? `<strong>Cons</strong>${list(o.cons)}` : ""}
-    </details>
+    <p class="saving">${esc(saving)}</p>
+    <h3>${esc(o.title)}</h3>
+    <div class="store">${store(o)}</div>
+    ${facts(o)}
+    <a class="btn" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer">View on ${esc(o.platform)}</a>
+    ${why(o)}
+  </article>`;
+}
+
+function offerRow(o) {
+  const fail = !o.pending && !o.meets_criteria ? /Falls short: (.*)$/.exec(o.verdict)?.[1] : "";
+  return `<article class="offer ${o.pending ? "pending" : ""}">
+    <div class="price">${esc(o.price_display)}</div>
+    <div class="info">
+      <h3 class="clamp" title="${esc(o.title)}">${esc(o.title)}</h3>
+      <div class="store">${store(o)}</div>
+      ${facts(o)}
+      ${fail ? `<p class="reason">${esc(sentence(fail))}</p>` : ""}
+      ${o.pending ? "" : why(o)}
+    </div>
+    <a class="view" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="View ${esc(o.title)} on ${esc(o.platform)}">View</a>
   </article>`;
 }

@@ -1,13 +1,13 @@
 {
   "id": "/",
-  "name": "DealFinder",
-  "short_name": "DealFinder",
-  "description": "Finds the cheapest well-rated, trustworthy option across stores.",
+  "name": "Pakka",
+  "short_name": "Pakka",
+  "description": "Finds the cheapest option you can trust across online stores.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#17181b",
-  "theme_color": "#17181b",
+  "background_color": "#231b28",
+  "theme_color": "#231b28",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

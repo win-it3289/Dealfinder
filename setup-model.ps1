@@ -1,4 +1,4 @@
-# Waits for the Ollama install to finish, then downloads the model DealFinder uses.
+# Waits for the Ollama install to finish, then downloads the model Pakka uses.
 $model = "gemma3:4b"
 $exe = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama.exe"
 
@@ -17,6 +17,6 @@ catch {
 
 Write-Host "Downloading $model (about 3.3 GB)..."
 & $exe pull $model
-if ($LASTEXITCODE -eq 0) { Write-Host "Model ready. Start DealFinder with: npm start" }
+if ($LASTEXITCODE -eq 0) { Write-Host "Model ready. Start Pakka with: npm start" }
 else { Write-Host "Model download failed. Re-run: .\setup-model.ps1" }
 

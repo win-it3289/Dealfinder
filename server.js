@@ -1,4 +1,4 @@
-// DealFinder: finds the cheapest *trustworthy* option for a product across e-commerce platforms.
+// Pakka: finds the cheapest *trustworthy* option for a product across e-commerce platforms.
 // Runs entirely on free tools:
 //   • a local open-source model through Ollama (default: gemma3:4b, which can also read photos)
 //     or, when GROQ_API_KEY is set (free online hosting), open models through Groq's free API
@@ -503,7 +503,7 @@ app.post("/api/search", async (req, res) => {
       { kind: "review", q: `${searchQuery} review worth buying reddit`, domains: null },
     ].filter(Boolean);
     const where = (s) => (!s.domains ? "reviews" : s.domains.length === 1 ? s.domains[0] : s.domains.length === R.stores.length ? "all stores" : "other stores");
-    searches.forEach((s) => send({ type: "search", text: `${s.q} · ${where(s)}` }));
+    searches.forEach((s) => send({ type: "search", text: `${s.q}, ${where(s)}` }));
 
     const results = await Promise.all(
       searches.map((s) =>
@@ -676,6 +676,6 @@ app.post("/api/search", async (req, res) => {
   }
 });
 
-const ready = () => console.log(`DealFinder running on port ${PORT}: http://localhost:${PORT} (AI: ${GROQ_KEY ? "Groq" : "Ollama"}, ${JUDGE_MODEL})`);
+const ready = () => console.log(`Pakka running on port ${PORT}: http://localhost:${PORT} (AI: ${GROQ_KEY ? "Groq" : "Ollama"}, ${JUDGE_MODEL})`);
 if (HOSTED) app.listen(PORT, "0.0.0.0", ready);
 else app.listen(PORT, ready);

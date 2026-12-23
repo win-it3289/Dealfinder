@@ -3,28 +3,39 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#17181b" />
+<title>Pakka</title>
+<meta name="description" content="Finds the cheapest option you can trust across online stores." />
+<meta name="theme-color" content="#231b28" />
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" href="icon-192.png" />
 <link rel="apple-touch-icon" href="icon-192.png" />
-<title>DealFinder</title>
+<link rel="preload" href="fonts/baloo-2-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
 <main class="wrap">
   <header class="top">
-    <div class="logo">◐</div>
-    <div>
-      <h1>DealFinder</h1>
-      <p class="sub">Cheapest option that's well rated, sold by trusted sellers and backed by genuine reviews. <span id="modelTag" class="pill"></span></p>
-    </div>
+    <a class="brand" href="/" aria-label="Pakka home">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><path class="tag-shape" d="M25 5h14a4 4 0 0 1 4 4v14a5 5 0 0 1-1.500 3.500L26.500 41.500a5 5 0 0 1-7 0L6.500 28.500a5 5 0 0 1 0-7L21.500 6.500A5 5 0 0 1 25 5z"/><circle class="tag-hole" cx="35.500" cy="12.500" r="3"/><path class="tag-tick" d="M16 25l6 6 10-11"/></svg>
+      Pakka
+    </a>
+    <button type="button" id="install" class="ghost" hidden>Install app</button>
   </header>
 
-  <section id="setup" class="card setup" hidden></section>
-  <button type="button" id="install" class="btn install" hidden>Install app</button>
+  <div class="hero">
+    <h1>The cheapest one you can actually trust</h1>
+    <p>Pakka compares prices across stores, then throws out the bad ratings, shady sellers and fake reviews.</p>
+    <ol class="steps" aria-label="How to use Pakka">
+      <li><b>Say what you want</b> Type a name or description, or add a photo.</li>
+      <li><b>Set your filters</b> Choose a budget and lowest rating, if you like.</li>
+      <li><b>Pick your deal</b> The cheapest one that passed is on the big yellow tag.</li>
+    </ol>
+  </div>
 
-  <form id="lock" class="card lock" hidden>
-    <label for="passcode">Enter your passcode to use DealFinder</label>
+  <section id="setup" class="panel setup" hidden></section>
+
+  <form id="lock" class="panel lock" hidden>
+    <label for="passcode">Enter your passcode to start</label>
     <div class="row">
       <input type="password" id="passcode" autocomplete="current-password" required />
       <button type="submit" class="btn">Unlock</button>
@@ -32,43 +43,60 @@
     <p id="lockError" class="why" role="alert" hidden></p>
   </form>
 
-  <form id="form" class="card search">
-    <label class="drop" id="drop" title="Add a photo">
-      <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
-      <img id="preview" alt="" hidden />
-      <span id="dropIcon">＋<small>Photo</small></span>
-      <button type="button" id="clearImg" class="x" hidden aria-label="Remove photo">×</button>
-    </label>
-    <textarea id="query" rows="2" placeholder="Product name or description, e.g. “wireless earbuds with ANC under 3000” or “stainless steel 1L insulated bottle”"></textarea>
+  <form id="form" class="search">
+    <div class="fields">
+      <textarea id="query" rows="2" aria-label="What are you looking for?" placeholder="Name it, describe it, or add a photo"></textarea>
+      <label class="drop" id="drop" title="Add a photo">
+        <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" class="sr" />
+        <img id="preview" alt="Your photo" hidden />
+        <span id="dropIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.500L9 5.500h6L16.500 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.500"/></svg>Photo</span>
+        <button type="button" id="clearImg" class="x" hidden aria-label="Remove photo">×</button>
+      </label>
+    </div>
     <button type="submit" id="go" class="btn">Find deals</button>
+
+    <details class="filters">
+      <summary>Filters <span id="filterSummary"></span></summary>
+      <div class="grid">
+        <label>Region
+          <select id="region"></select>
+        </label>
+        <label><span>Lowest rating: <output id="ratingOut">4.0</output></span>
+          <input type="range" id="minRating" min="3" max="4.8" step="0.1" value="4" />
+        </label>
+        <label>Fewest ratings
+          <input type="number" id="minReviews" min="0" step="10" value="100" />
+        </label>
+        <label>Budget (optional)
+          <input type="number" id="maxBudget" min="0" placeholder="Any" />
+        </label>
+        <label class="check"><input type="checkbox" id="offBrand" checked /> Include lesser-known brands</label>
+      </div>
+    </details>
   </form>
 
-  <details class="card filters">
-    <summary>Benchmarks &amp; filters</summary>
-    <div class="grid">
-      <label>Region
-        <select id="region"></select>
-      </label>
-      <label>Min rating <output id="ratingOut">4.0</output>
-        <input type="range" id="minRating" min="3" max="4.8" step="0.1" value="4" />
-      </label>
-      <label>Min reviews
-        <input type="number" id="minReviews" min="0" step="10" value="100" />
-      </label>
-      <label>Max budget <span class="muted">(optional)</span>
-        <input type="number" id="maxBudget" min="0" placeholder="Any" />
-      </label>
-      <label class="check"><input type="checkbox" id="offBrand" checked /> Include off-brand / generic items</label>
+  <section id="intro" class="intro">
+    <div class="ideas" aria-label="Search ideas">
+      <button type="button">Wireless earbuds with ANC</button>
+      <button type="button">1 litre steel water bottle</button>
+      <button type="button">4 litre air fryer</button>
+      <button type="button">20000 mAh power bank</button>
     </div>
-  </details>
+    <ul class="checks">
+      <li><b>Well rated</b> 4 stars or more, from at least 100 people</li>
+      <li><b>Safe seller</b> New, low-rated and risky sellers get flagged</li>
+      <li><b>Real reviews</b> Suspicious ratings and discounts get caught</li>
+    </ul>
+  </section>
 
-  <section id="progress" class="card progress" hidden>
+  <section id="progress" class="progress" aria-live="polite" hidden>
     <div class="row"><span class="spinner"></span><span id="statusText">Searching…</span></div>
     <ul id="log"></ul>
   </section>
 
-  <section id="error" class="card error" hidden></section>
+  <section id="error" class="panel error" role="alert" hidden></section>
   <section id="results"></section>
+  <footer><span id="modelTag"></span></footer>
 </main>
 <script src="app.js"></script>
 </body>

@@ -1,4 +1,4 @@
-# DealFinder
+# Pakka
 
 Finds the **cheapest option that's actually worth buying** across e-commerce platforms. An offer only counts if it has:
 
