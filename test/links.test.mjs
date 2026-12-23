@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pageKind, productUrl, storeSearch } from "../links.js";
+import { readFileSync } from "node:fs";
+import { exactPage, pageKind, productUrl, storeSearch } from "../links.js";
 
 const AMZ = "https://www.amazon.in/s?k=steel+bottle";
 const FK = "https://www.flipkart.com/search?q=steel+bottle";
@@ -28,4 +29,16 @@ test("links to other sites, scripts or non-product pages are not product address
 test("without an address, search the store for the name", () => {
   assert.equal(storeSearch(FK, "a b"), "https://www.flipkart.com/search?q=a%20b");
   assert.equal(storeSearch("https://www.amazon.in/x/s?k=y", "a b"), "https://www.amazon.in/s?k=a%20b");
+});
+
+// Shortened real search replies for three bottles.
+const saved = JSON.parse(readFileSync(new URL("./pages/lookup.json", import.meta.url), "utf8"));
+test("a lookup finds the exact product's page", () => {
+  const found = saved.map((s) => exactPage(s.title, s.results, AMZ));
+  assert.deepEqual(found, ["B08FXNP7CH", "B0B4RZ3XNP", "B00N3L3XB6"].map((id) => `https://www.amazon.in/dp/${id}`));
+});
+test("a lookup never settles for another size or a page that only mentions the product", () => {
+  const [solimo, , cello] = saved;
+  assert.equal(exactPage(cello.title.replace("1000 ml", "750 ml"), cello.results, AMZ), null);
+  assert.equal(exactPage(solimo.title, solimo.results.filter((r) => !r.url.includes("B08FXNP7CH")), AMZ), null);
 });

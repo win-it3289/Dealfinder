@@ -17,7 +17,7 @@ import express from "express";
 import { readFileSync, existsSync } from "node:fs";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { pageKind, productUrl, storeSearch } from "./links.js";
+import { exactPage, pageKind, productUrl, storeSearch } from "./links.js";
 
 // ---------- Config (.env file or environment) ----------
 if (existsSync(".env")) {
@@ -52,7 +52,7 @@ async function requirePasscode(req, res, next) {
 
 const app = express();
 app.use(express.static("public"));
-app.use(["/api/search", "/api/unlock"], requirePasscode); // checked before any upload is read
+app.use(["/api/search", "/api/find", "/api/unlock"], requirePasscode); // checked before any upload is read
 app.use(express.json({ limit: "12mb" }));
 app.post("/api/unlock", (_req, res) => res.json({ ok: true }));
 
@@ -495,6 +495,21 @@ app.get("/api/health", async (_req, res) => {
   res.json(status);
 });
 app.get("/api/regions", (_req, res) => res.json(Object.keys(REGIONS)));
+
+// ---------- Find one product's own page, when its button is tapped (1 Tavily credit, then remembered for 6 hours) ----------
+app.post("/api/find", async (req, res) => {
+  const { title, url } = req.body || {};
+  const store = platformOf(url);
+  const region = Object.values(REGIONS).find((r) => r.stores.some((s) => store === s || store.endsWith(`.${s}`)));
+  if (typeof title !== "string" || !title.trim() || !region) return res.status(400).json({ error: "Unknown product or store." });
+  try {
+    const results = await tavily({ query: title.slice(0, 200), search_depth: "basic", max_results: 20, country: region.country, include_domains: [store] });
+    res.json({ url: exactPage(title, results, url) });
+  } catch (err) {
+    console.error(err);
+    res.json({ url: null }); // the button opens a store search instead
+  }
+});
 
 // ---------- Search endpoint (streams NDJSON progress events) ----------
 app.post("/api/search", async (req, res) => {

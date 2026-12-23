@@ -49,3 +49,19 @@ export function storeSearch(pageUrl, title) {
   if (isFlipkart(u)) return `${u.origin}/search?q=${q}`;
   return pageUrl;
 }
+
+// From search results for a product's name, pick that exact product's own page, or null.
+// A store page starts with the full product name as its main heading; other headings and "similar items"
+// can mention different sizes or products, so only the main heading (or page title) counts.
+const plain = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+export function exactPage(title, results, pageUrl) {
+  const name = plain(title);
+  if (name.length < 12) return null;
+  for (const r of results) {
+    const url = productUrl(r.url, pageUrl);
+    if (!url) continue;
+    const headings = (r.content || "").split(/(?:^|\s)#\s+/).slice(1);
+    if ([r.title || "", ...headings].some((h) => plain(h).startsWith(name))) return url;
+  }
+  return null;
+}

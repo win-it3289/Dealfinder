@@ -237,7 +237,7 @@ function render(data, done = true) {
   if (weak.length) out.push(`<h2 class="group">${unchecked ? "Trust not checked yet" : "Didn't make the cut"}</h2>`, ...weak.map(offerRow));
   if (data.rejected?.length) {
     out.push(`<h2 class="group">${winner ? "Cheaper, but we'd skip these" : "Right product, but we'd skip these"}</h2><ul class="rejects">${data.rejected
-      .map((r) => `<li><s>${esc(r.price_display)}</s><a class="clamp" href="${safeUrl(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a><span class="why">${esc(sentence(r.reason))}${r.direct === false ? ". Opens a store search" : ""}</span></li>`)
+      .map((r) => `<li><s>${esc(r.price_display)}</s><a class="clamp" ${linkTo(r)} target="_blank" rel="noopener noreferrer">${esc(r.title)}</a><span class="why">${esc(sentence(r.reason))}</span></li>`)
       .join("")}</ul>`);
   }
   out.push(`<p class="note">${esc(data.caveats)} Prices change often, so check the store before you buy.</p>`);
@@ -253,8 +253,51 @@ function nothingPassed(data, unrated) {
   return "We couldn't find this exact product with a price in these stores. Try the brand and model name, or leave out a detail.";
 }
 
-// Without the product's own address, the button says it opens a store search.
-const linkText = (o) => (o.direct === false ? "Search" : "View");
+
+// ---------- Opening a product ----------
+// Some listings come without the product's own address. Tapping one looks it up (1 Tavily credit), then opens it.
+// If it can't be found, the store search opens instead and the button says so.
+const lookedUp = new Map(); // store search address -> the product's address, or null if not found
+const isDirect = (o) => o.direct !== false || Boolean(lookedUp.get(o.url));
+const linkText = (o) => `${isDirect(o) ? "View" : lookedUp.has(o.url) ? "Search" : "Find"} on ${esc(o.platform)}`;
+const linkTo = (o) =>
+  `href="${safeUrl(lookedUp.get(o.url) || o.url)}"${o.direct === false && !lookedUp.has(o.url) ? ` data-find="${esc(o.title)}" data-store="${esc(o.platform)}"` : ""}`;
+
+$("results").addEventListener("click", async (e) => {
+  const a = e.target.closest("a[data-find]");
+  if (!a) return;
+  e.preventDefault();
+  if (a.getAttribute("aria-busy")) return;
+  const search = a.getAttribute("href");
+  const isButton = !a.classList.contains("clamp");
+  a.setAttribute("aria-busy", "true");
+  if (isButton) a.textContent = "Finding it…";
+  let url = null;
+  let answered = false;
+  try {
+    const res = await fetch("/api/find", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-passcode": encodeURIComponent(passcode) },
+      body: JSON.stringify({ title: a.dataset.find, url: search }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) { url = (await res.json()).url; answered = true; }
+  } catch {}
+  if (answered) lookedUp.set(search, url);
+  // The list may have been redrawn while waiting, so update every copy of this link on the page.
+  for (const link of document.querySelectorAll("#results a[data-find]")) {
+    if (link !== a && link.getAttribute("href") !== search) continue;
+    link.removeAttribute("aria-busy");
+    if (!link.classList.contains("clamp")) link.textContent = `${url ? "View" : "Search"} on ${link.dataset.store}`;
+    link.setAttribute("aria-label", `${url ? "View" : "Search"} on ${link.dataset.store}: ${link.dataset.find}`);
+    if (url) link.href = url;
+    link.removeAttribute("data-find"); // the next tap opens it straight away
+  }
+  // Phones only allow this for a few seconds after a tap. If it's blocked, the updated button opens it.
+  const tab = window.open(url || search, "_blank");
+  if (tab) tab.opener = null;
+});
+
 const sentence = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const store = (o) => `${esc(o.platform)}${o.seller ? `, sold by ${esc(o.seller)}` : ""}`;
 function facts(o) {
@@ -282,7 +325,7 @@ function winnerTag(o, next) {
     <div class="store">${store(o)}</div>
     ${facts(o)}
     ${confirm(o)}
-    <a class="btn" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer">${linkText(o)} on ${esc(o.platform)}</a>
+    <a class="btn" ${linkTo(o)} target="_blank" rel="noopener noreferrer">${linkText(o)}</a>
     ${why(o)}
   </article>`;
 }
@@ -299,6 +342,6 @@ function offerRow(o) {
       ${fail ? `<p class="reason">${esc(sentence(fail))}</p>` : ""}
       ${o.pending ? "" : why(o)}
     </div>
-    <a class="view${o.direct === false ? " search" : ""}" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${linkText(o)} ${o.direct === false ? "for " : ""}${esc(o.title)} on ${esc(o.platform)}">${o.direct === false ? `Search on ${esc(o.platform)}` : "View"}</a>
+    <a class="view${isDirect(o) ? "" : " search"}" ${linkTo(o)} target="_blank" rel="noopener noreferrer" aria-label="${linkText(o)}: ${esc(o.title)}">${isDirect(o) ? "View" : linkText(o)}</a>
   </article>`;
 }

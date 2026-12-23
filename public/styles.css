@@ -127,6 +127,7 @@ input[type="checkbox"] { width: 20px; height: 20px; }
 .offer .bad { color: var(--rani); }
 .offer .view { border-radius: 12px; padding: 9px 16px; background: var(--brinjal-2); font: 700 16px/1.2 var(--display); text-decoration: none; white-space: nowrap; }
 .offer .view.search { max-width: 116px; padding: 8px 10px; font-size: 14px; text-align: center; white-space: normal; overflow-wrap: anywhere; }
+a[aria-busy] { opacity: .65; cursor: progress; }
 .offer .view:hover { background: #56456a; }
 .offer.pending .price, .offer.pending h3 { opacity: .65; }
 .confirm { margin: 7px 0 0; }
