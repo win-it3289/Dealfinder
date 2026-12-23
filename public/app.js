@@ -73,7 +73,7 @@ function updateFilterSummary() {
   const rating = Number($("minRating").value).toFixed(1);
   $("ratingOut").textContent = rating;
   const budget = $("maxBudget").value ? `, up to ${Number($("maxBudget").value).toLocaleString()}` : "";
-  $("filterSummary").textContent = `${$("region").value || "India"}, ${rating}+ stars, ${Number($("minReviews").value) || 0}+ ratings${budget}`;
+  $("filterSummary").textContent = `${$("region").value || "India"}, ${rating}+ stars${$("minReviews").value === "" ? "" : `, ${Number($("minReviews").value)}+ ratings`}${budget}`;
 }
 document.querySelector(".filters").addEventListener("input", updateFilterSummary);
 updateFilterSummary();
@@ -151,7 +151,7 @@ $("form").addEventListener("submit", async (e) => {
         image: imageData,
         region: $("region").value,
         minRating: Number($("minRating").value),
-        minReviews: Number($("minReviews").value) || 0,
+        minReviews: $("minReviews").value === "" ? null : Number($("minReviews").value),
         maxBudget: $("maxBudget").value ? Number($("maxBudget").value) : null,
         includeOffBrand: $("offBrand").checked,
       }),
@@ -219,7 +219,9 @@ const REVIEWS = { high: ["good", "Reviews look real"], medium: ["", "Reviews loo
 function render(data, done = true) {
   const good = data.offers.filter((o) => o.meets_criteria);
   const pending = data.offers.filter((o) => o.pending);
-  const weak = data.offers.filter((o) => !o.meets_criteria && !o.pending);
+  const unchecked = data.trust_checked === false; // the AI step failed, so there are prices but no verdicts
+  const weak = data.offers.filter((o) => !o.meets_criteria && !o.pending && !o.unrated);
+  const unrated = data.offers.filter((o) => o.unrated && !o.pending);
   // Name a winner only once no cheaper listing is still being checked.
   const cheapestPending = Math.min(...pending.map((o) => o.price ?? Infinity));
   const winner = good[0] && (good[0].price ?? Infinity) <= cheapestPending ? good[0] : null;
@@ -227,13 +229,14 @@ function render(data, done = true) {
 
   const out = [`<div class="found"><h2>${esc(data.product_identified)}</h2><p>${esc(data.search_summary)}</p></div>`];
   if (winner) out.push(winnerTag(winner, good[1]));
-  else if (done) out.push(`<div class="panel">Nothing passed every check. Lower the rating or number of ratings in Filters, or describe the item more broadly.</div>`);
+  else if (done) out.push(`<div class="panel">${esc(nothingPassed(data, unrated))}</div>`);
 
   if (others.length) out.push(`<h2 class="group">${winner ? "Also pakka" : "Passed so far"}</h2>`, ...others.map(offerRow));
+  if (unrated.length) out.push(`<h2 class="group">Right product, not fully checked</h2>`, ...unrated.map(offerRow));
   if (pending.length) out.push(`<h2 class="group">Checking sellers and reviews</h2>`, ...pending.map(offerRow));
-  if (weak.length) out.push(`<h2 class="group">Didn't make the cut</h2>`, ...weak.map(offerRow));
+  if (weak.length) out.push(`<h2 class="group">${unchecked ? "Trust not checked yet" : "Didn't make the cut"}</h2>`, ...weak.map(offerRow));
   if (data.rejected?.length) {
-    out.push(`<h2 class="group">Cheaper, but we'd skip these</h2><ul class="rejects">${data.rejected
+    out.push(`<h2 class="group">${winner ? "Cheaper, but we'd skip these" : "Right product, but we'd skip these"}</h2><ul class="rejects">${data.rejected
       .map((r) => `<li><s>${esc(r.price_display)}</s><a class="clamp" href="${safeUrl(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a><span class="why">${esc(sentence(r.reason))}</span></li>`)
       .join("")}</ul>`);
   }
@@ -242,17 +245,28 @@ function render(data, done = true) {
   $("results").innerHTML = out.join("");
 }
 
+// Say why there's no winner, rather than always blaming the filters.
+function nothingPassed(data, unrated) {
+  if (data.trust_checked === false) return "These are the right products with good ratings, but the trust checks didn't run, so there's no pick yet. Search again in a minute.";
+  if (unrated.length) return "We found the right product, but these stores didn't show its ratings. Check the reviews on the store page before you buy.";
+  if (data.rejected?.length || data.offers.length) return "We found the right product, but no deal had good enough ratings to recommend. The ones we found are below.";
+  return "We couldn't find this exact product with a price in these stores. Try the brand and model name, or leave out a detail.";
+}
+
 const sentence = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const store = (o) => `${esc(o.platform)}${o.seller ? `, sold by ${esc(o.seller)}` : ""}`;
 function facts(o) {
   const [cls, text] = REVIEWS[o.review_authenticity] || ["", "Reviews not checked"];
   return `<ul class="facts">
+    ${o.unrated ? "<li>Rating not shown by the store</li>" : ""}
+    ${o.few_ratings ? "<li>Few ratings</li>" : ""}
     ${o.rating != null ? `<li>★ ${o.rating}${o.review_count != null ? ` from ${o.review_count.toLocaleString()}` : ""}</li>` : ""}
-    ${o.pending ? "<li>Checking…</li>" : `<li class="${cls}">${text}</li>`}
+    ${o.pending ? "<li>Checking…</li>" : o.unrated ? "" : `<li class="${cls}">${text}</li>`}
     ${o.trust_score != null ? `<li>Trust ${o.trust_score}/100</li>` : ""}
     ${o.is_off_brand ? "<li>Lesser-known brand</li>" : ""}
   </ul>`;
 }
+const confirm = (o) => (o.not_stated && !o.pending ? `<p class="confirm">Title doesn't mention ${esc(o.not_stated)}, so check the listing.</p>` : "");
 const why = (o) => (o.authenticity_notes ? `<details class="more"><summary>What we checked</summary><p>${esc(o.authenticity_notes)}</p></details>` : "");
 
 function winnerTag(o, next) {
@@ -265,19 +279,21 @@ function winnerTag(o, next) {
     <h3>${esc(o.title)}</h3>
     <div class="store">${store(o)}</div>
     ${facts(o)}
+    ${confirm(o)}
     <a class="btn" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer">View on ${esc(o.platform)}</a>
     ${why(o)}
   </article>`;
 }
 
 function offerRow(o) {
-  const fail = !o.pending && !o.meets_criteria ? /Falls short: (.*)$/.exec(o.verdict)?.[1] : "";
+  const fail = o.trust_score != null && !o.pending && !o.unrated && !o.meets_criteria ? /Falls short: (.*)$/.exec(o.verdict)?.[1] : "";
   return `<article class="offer ${o.pending ? "pending" : ""}">
     <div class="price">${esc(o.price_display)}</div>
     <div class="info">
       <h3 class="clamp" title="${esc(o.title)}">${esc(o.title)}</h3>
       <div class="store">${store(o)}</div>
       ${facts(o)}
+      ${confirm(o)}
       ${fail ? `<p class="reason">${esc(sentence(fail))}</p>` : ""}
       ${o.pending ? "" : why(o)}
     </div>

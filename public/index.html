@@ -64,8 +64,8 @@
         <label><span>Lowest rating: <output id="ratingOut">4.0</output></span>
           <input type="range" id="minRating" min="3" max="4.8" step="0.1" value="4" />
         </label>
-        <label>Fewest ratings
-          <input type="number" id="minReviews" min="0" step="10" value="100" />
+        <label><span>Fewest ratings <small>Auto asks for fewer on costly items</small></span>
+          <input type="number" id="minReviews" min="0" step="1" placeholder="Auto" />
         </label>
         <label>Budget (optional)
           <input type="number" id="maxBudget" min="0" placeholder="Any" />
@@ -83,7 +83,7 @@
       <button type="button">20000 mAh power bank</button>
     </div>
     <ul class="checks">
-      <li><b>Well rated</b> 4 stars or more, from at least 100 people</li>
+      <li><b>Well rated</b> 4 stars or more, from enough people</li>
       <li><b>Safe seller</b> New, low-rated and risky sellers get flagged</li>
       <li><b>Real reviews</b> Suspicious ratings and discounts get caught</li>
     </ul>

@@ -70,7 +70,7 @@ const REGIONS = {
 const askModel = (opts) => (GROQ_KEY ? groqChat(opts) : ollamaChat(opts));
 
 // Groq can't stream schema-checked answers, so onText is not used: all judgements arrive together.
-async function groqChat({ messages, schema, model = MODEL }) {
+async function groqChat({ messages, schema, model = MODEL, onWait }) {
   const { $schema, ...jsonSchema } = z.toJSONSchema(schema);
   const body = JSON.stringify({
     model,
@@ -95,7 +95,9 @@ async function groqChat({ messages, schema, model = MODEL }) {
     if (res.status === 401) throw new Error("Groq rejected the API key. Check GROQ_API_KEY.");
     if (res.status === 429) {
       const wait = Number(res.headers.get("retry-after")) || 60;
-      if (attempt === 1 && wait <= 30) { await new Promise((r) => setTimeout(r, wait * 1000)); continue; }
+      if (attempt === 1 && wait <= 65) { // the per-minute limit: worth waiting for
+        onWait?.(Math.ceil(wait));
+        await new Promise((r) => setTimeout(r, wait * 1000)); continue; }
       throw new Error("Groq's free limit is reached for now, so trust checks couldn't run. Try again later.");
     }
     throw new Error(`Groq error ${res.status}: ${detail.slice(0, 200)}`);
@@ -213,19 +215,24 @@ const isSearchPage = (url) => /[/?&](s|search|searchB|sch)[/?=]|\/search\b|[?&](
 const TAIL_MARKERS = /Similar Products|Customers who (?:viewed|bought)|Products related to this item|Frequently bought together|Sponsored products related|Hang on, loading content|You might be interested|Compare with similar items|Recently viewed/i;
 const mainPart = (text) => { const i = text.search(TAIL_MARKERS); return i > 0 ? text.slice(0, i) : text; };
 
+const TITLE_NOISE = /^(?:\(\d+ new offers?\)|Sort By\b.*?Newest First|More Buying Choices\s+\S+\s*[\d,.]*\s*\(\d+[^)]*\)|More results|Based on star rating and number of customer ratings|Service: Device Setup|Up ?to \S+ Off on Exchange|Bank Offer|Only (?:few|\d+) left(?: in stock)?\.?|Currently unavailable|Or fastest delivery\s+(?:(?:Today|Tomorrow)\s+\d{1,2}\s*[ap]m\s*-\s*\d{1,2}\s*[ap]m|(?:Today|Tomorrow|\w{3}),?\s+\d{1,2}\s+\w{3,9}))\s*/i;
 function cleanTitle(t) {
-  return squash(t)
+  t = squash(t);
+  // Repeat until nothing more comes off: removing one piece of page text can uncover another.
+  for (let prev = ""; prev !== t; ) { prev = t; t = tidyTitle(t.replace(TITLE_NOISE, "")); }
+  return t.slice(0, 160);
+}
+function tidyTitle(t) {
+  return t
     // store-page noise that ends up in front of product names
     .replace(/^.*?(?:\+\d+ other colou?rs?\/patterns?|Customi[sz]e now|Results for "[^"]*"|for "[^"]*")\s*/i, "")
-    .replace(/^Or fastest delivery\s+(?:Today|Tomorrow|\w{3}),?\s+\d{1,2}\s+\w{3,9}\s*/i, "")
-    .replace(/^Only \d+ left in stock\.?\s*/i, "")
     .replace(/^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+\d{1,2}\s+\w{3,9}\s*)+/i, "")
     .replace(/^in\s+.{3,40}?\s+(?=\+\d+\s)/i, "") // "in Insulated Bottles +4 …" (best-seller badge)
     .replace(/^\+\d+\s+/, "") // "+4 …" (colour swatches)
     .replace(/^(?:Buy|Shop)\s+/i, "")
-    .replace(/\s*(?:Online at (?:Best|Low) Prices?.*|[-|:]\s*(?:Amazon|Flipkart|Meesho|Croma|JioMart|Myntra|Snapdeal|Walmart|Target|Best Buy|eBay)\b.*)$/i, "")
-    .replace(/^[\s|:.,₹\d-]+/, "")
-    .slice(0, 160);
+    .replace(/\s*(?:Rs\.?\s?\d+ Price in India.*|Online at (?:Best|Low) Prices?.*|[-|:]\s*(?:Amazon|Flipkart|Meesho|Croma|JioMart|Myntra|Snapdeal|Walmart|Target|Best Buy|eBay)\b.*)$/i, "")
+    .replace(/^(?:[\s|:.,-]+|₹\s?[\d,.]+|\d{1,3}(?:,\d{2,3})+(?:\.\d+)?)+/, "") // stray prices, but keep "55 inch …"
+    .replace(/^(.{12,}?)\s+\1(?=\s|$)/, "$1"); // the same name printed twice
 }
 
 // A link that finds this exact product on the store (search pages don't give per-product links).
@@ -257,7 +264,8 @@ function parseListingPage(text, page, R) {
       last = m.index + m[0].length;
       const parts = before.split(BOUNDARY);
       const title = cleanTitle(parts[parts.length - 1]);
-      if (title.length < 15) continue;
+      if (title.length < 15 || /class=|&lt;|&gt;/.test(title)) continue;
+      if (/currently unavailable/i.test(parts[parts.length - 1])) continue;
       const p = num(m[4]);
       const mrp = m[5] ? num(m[5]) : null;
       out.push({
@@ -281,17 +289,25 @@ function parseListingPage(text, page, R) {
 function parseProductPage(text, page, R) {
   const main = mainPart(text);
   const sym = escRe(R.symbol);
-  // First selling price, skipping M.R.P / list prices.
+  // Flipkart: "4.6 | 2,01,644 ₹79,900"
+  const flip = /(\d\.\d)\s*\|\s*(\d[\d,]*)(?=\s)/.exec(main);
+  // First selling price, skipping M.R.P / list prices, and amounts that aren't the item's price
+  // (monthly payments, discounts, exchange offers, protection plans).
   let price = null;
   let mrp = null;
   for (const m of main.matchAll(new RegExp(`(M\\.?R\\.?P\\.?:?|List Price:?|Was:?)?\\s*${sym}\\s?([\\d,]+(?:\\.\\d{2})?)(\\s+AD\\b)?`, "gi"))) {
     const v = num(m[2]);
     if (!(v > 0) || m[3]) continue; // skip sponsored-ad prices
+    const before = main.slice(Math.max(0, m.index - 110), m.index);
+    const after = main.slice(m.index + m[0].length, m.index + m[0].length + 14);
+    if (/^\s*(?:\/|x \d|per month|off\b|cashback|discount)/i.test(after)) continue;
+    if (/(?:\+|Up ?to|Starting (?:at|from)(?: just)?|Pay|Save|EMI(?: from)?|Buy at|or)\s*$/i.test(before) || /AppleCare|Protect\+|Protection Plan|Extended Warranty|service coverage/i.test(before)) continue;
     if (m[1]) { mrp ??= v; continue; }
     if (price == null) price = v;
   }
   const ratingM =
-    /(\d(?:\.\d)?)\s*out of\s*5 stars?\.?\s*\(?([\d.,]+[kK]?)?\)?/i.exec(main) ||
+    /(\d(?:\.\d)?)\s*out of\s*5 stars?\.?\s*\)?\s*\(?([\d.,]+[kK]?)?\)?/i.exec(main) ||
+    flip ||
     /(\d\.\d)\s*★?\s*([\d,]+)\s*Ratings/i.exec(main);
   const countM = /([\d,]{2,})\s*(?:global\s*)?ratings/i.exec(main);
   const review_count = ratingM?.[2] ? num(ratingM[2]) : countM ? num(countM[1]) : null;
@@ -358,6 +374,50 @@ const CONFLICTS = [
   // ENC (call noise reduction) is not ANC, so it doesn't count.
   { wants: /\banc\b|active noise|noise[- ]cancel/i, bad: /$^/, need: /\banc\b|active noise|noise[- ]cancel/i, missing: "doesn't say it has ANC" },
 ];
+CONFLICTS.push(
+  { wants: /\boled\b/i, bad: /$^/, need: /oled/i, missing: "not OLED" },
+  { wants: /\bqled\b/i, bad: /$^/, need: /qled/i, missing: "not QLED" },
+);
+
+// Things sold FOR a product (cases, chargers…) are the wrong item unless they were asked for.
+const ACCESSORY = /\b(?:case|cover|protector|tempered glass|screen guard|skin|sleeve|pouch|backpack|stand|holder|mount|strap|charger|adapter|cable|replacement|refill|spare|remote|sticker|decal|cleaning kit|cleaning brush|cooling pad|keyboard cover)s?\b/i;
+const MADE_FOR = /\b(?:case|cover|protector|guard|charger|cable|strap|mount)\b.{0,40}\bfor\b|\bcompatible with\b|^for\b/i;
+// Only the start of a title says what the item is: "Earbuds, 40H battery, with charging case" isn't a case.
+const isAccessory = (title) => {
+  const start = title.split(/[|,(]/)[0];
+  return MADE_FOR.test(start) || ACCESSORY.test(start.split(/\swith\s/i)[0]);
+};
+const FILLER = new Set("a an and the of for with in on to under below above within upto up less than best good top cheap cheapest budget value new latest buy price prices online india rs inr rated quality original genuine around about me my i want need please or from by k lakh".split(" "));
+const BUDGET_WORDS = /\b(?:under|below|within|less than|up ?to|around|about)\s*(?:rs\.?|inr|₹|\$|£|€)?\s*[\d,.]+\s*(?:k|lakhs?)?\b/gi;
+
+// What a title must contain to be the product asked for: model numbers such as "RTX 4060" or "iPhone 16",
+// plus the words used to rank how closely each title matches.
+function wantedSpecs(wanted) {
+  const text = wanted.toLowerCase().replace(BUDGET_WORDS, " ");
+  const noSizes = text.replace(/\d+(?:\.\d+)?\s*-?(?:ml|ltr|litres?|liters?|l|kg|gm|g|gb|tb|inch(?:es)?|mah|cm|mm|w|watts?|hz|mp|years?|yrs?|pcs|pieces|pack|star|ton)\b/g, " | ");
+  const words = noSizes.match(/[a-z0-9+]+|\|/g) || [];
+  const models = [];
+  words.forEach((w, i) => {
+    if (!/\d/.test(w)) return;
+    if (/[a-z]/.test(w) || w.length >= 3) models.push(new RegExp(`(?<!${/[a-z]/.test(w) ? "[a-z0-9]" : "\\d"})${escRe(w).replace(/(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/g, "[\\s-]?")}(?![a-z0-9])`, "i"));
+    else if (/^[a-z]+$/.test(words[i - 1] || "") && !FILLER.has(words[i - 1])) models.push(new RegExp(`${words[i - 1]}[\\s-]*${w}(?![a-z0-9])`, "i"));
+  });
+  const terms = [...new Set((text.match(/[a-z0-9]+/g) || []).filter((w) => w.length > 1 && !FILLER.has(w)))];
+  return { models, terms };
+}
+function matchScore(terms, title) {
+  if (!terms.length) return 1;
+  const words = new Set((title.toLowerCase().match(/[a-z0-9]+/g) || []).flatMap((w) => [w, w.replace(/s$/, "")]));
+  const joined = title.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return terms.filter((t) => words.has(t) || words.has(t.replace(/s$/, "")) || (t.length > 4 && joined.includes(t.replace(/s$/, "")))).length / terms.length;
+}
+
+// Costly items sell less, so they collect fewer ratings. Used when the shopper hasn't chosen a number.
+const INR_VALUE = { INR: 1, USD: 85, GBP: 110, CAD: 62, AUD: 56, EUR: 95, AED: 23 }; // rough, only for these steps
+function autoMinReviews(price, currency) {
+  const inr = (price || 0) * (INR_VALUE[currency] || 1);
+  return inr > 75000 ? 10 : inr > 20000 ? 30 : 100;
+}
 const PACK = /\b(?:set|pack|combo) of \d+|\b\d+\s*(?:pcs|pieces|pack)\b/i;
 function conflicts(wanted, title) {
   const out = [];
@@ -398,6 +458,7 @@ const JudgeSchema = z.object({
     z.object({
       id: z.number(),
       relevant: z.boolean().describe("false if not the product the shopper wants (wrong item, wrong size, accessory)"),
+      not_stated: z.string().describe("requested features the title doesn't mention, a few words; empty if none"),
       is_off_brand: z.boolean().describe("true for generic or little-known brands"),
       trust_score: z.number().describe("0-100 trust in buying this listing"),
       review_authenticity: z.enum(["high", "medium", "low"]),
@@ -418,12 +479,13 @@ function brandOf(title) {
 const JUDGE_RULES = `You are a careful shopping assistant judging store listings. Numbers were already read from the pages; do not change them.
 
 For each listing decide:
-- relevant: does the title match EVERY key requirement in the shopper's request (item type, size, material, features)? If the title contradicts one (for example "single wall" when the shopper wants insulated, a different size, a pack of a different item, an accessory), relevant is false. When unsure, false.
+- relevant: is this the product the shopper asked for? False if it is a different kind of item, an accessory, a different model (iPhone 16e or 16 Pro when they want iPhone 16; RTX 4050 when they want RTX 4060), or the title contradicts the request (QLED when they want OLED, "single wall" when they want insulated, a different size). Titles often leave features out: if a feature is simply not mentioned, relevant is still true.
+- not_stated: requested features the title doesn't mention, e.g. "Dolby Atmos". Empty if none.
 - trust_score (0-100): platform-fulfilled, brand store, "Assured", established sellers, warranty and easy returns raise trust. Unknown or very new sellers, and discounts that look too good to be true (over 75% off), lower it.
 - review_authenticity: many ratings with a believable average (3.9-4.6) = high. A perfect or near-perfect rating from few ratings, or a huge discount with very high rating, = low or medium. Use the independent review notes if they mention the product or brand.
 - is_off_brand: generic, private-label or little-known brand. Off-brand items are fine when they pass.
 
-Keep each note very short. Judge the ids in order and return one judgement for every id.`;
+Keep each note very short. Some listings have no visible rating: judge relevance the same way and set review_authenticity to "medium". Judge the ids in order and return one judgement for every id.`;
 
 // ---------- Health check (shown as a banner in the UI) ----------
 app.get("/api/health", async (_req, res) => {
@@ -444,7 +506,7 @@ app.get("/api/regions", (_req, res) => res.json(Object.keys(REGIONS)));
 
 // ---------- Search endpoint (streams NDJSON progress events) ----------
 app.post("/api/search", async (req, res) => {
-  const { query = "", image, region = "India", minRating = 4, minReviews = 100, includeOffBrand = true, maxBudget } = req.body || {};
+  const { query = "", image, region = "India", minRating = 4, minReviews = null, includeOffBrand = true, maxBudget } = req.body || {};
   if (!query.trim() && !image) return res.status(400).json({ error: "Enter a product name, description or image." });
   if (!TAVILY_KEY()) return res.status(400).json({ error: "Add your free Tavily key to the .env file (TAVILY_API_KEY=tvly-...) and restart." });
 
@@ -494,12 +556,11 @@ app.post("/api/search", async (req, res) => {
     }
     if (aborted) return;
 
-    // 2. Search: Amazon on its own, the other stores, off-brand picks, and independent reviews.
-    const budgetNote = maxBudget ? ` under ${R.symbol}${maxBudget}` : "";
+    // 2. Search: Amazon on its own, the other stores, the exact product everywhere, and independent reviews.
     const searches = [
       { kind: "listing", q: searchQuery, domains: R.stores.slice(0, 1) },
       { kind: "listing", q: searchQuery, domains: R.stores.slice(1) },
-      includeOffBrand && { kind: "listing", q: `budget ${category || searchQuery}${budgetNote} best rated value`, domains: R.stores },
+      { kind: "listing", q: `buy ${searchQuery} price ratings`, domains: R.stores },
       { kind: "review", q: `${searchQuery} review worth buying reddit`, domains: null },
     ].filter(Boolean);
     const where = (s) => (!s.domains ? "reviews" : s.domains.length === 1 ? s.domains[0] : s.domains.length === R.stores.length ? "all stores" : "other stores");
@@ -542,26 +603,41 @@ app.post("/api/search", async (req, res) => {
     if (!listings.length) throw new Error("No product listings found. Try a more specific name, or another region.");
 
     // 4. Apply the hard benchmarks in code.
-    const wantedSizes = sizesIn(product);
+    const wantedSizes = sizesIn(product.replace(BUDGET_WORDS, " "));
+    const specs = wantedSpecs(product);
+    const wantsAccessory = ACCESSORY.test(product);
     for (const l of listings) {
+      // Wrong product: never shown, whatever it costs.
+      l.match = matchScore(specs.terms, l.title);
+      l.wrong =
+        sizeMismatch(wantedSizes, l.title) ||
+        conflicts(product, l.title).length > 0 ||
+        specs.models.some((re) => !re.test(l.title)) ||
+        (!wantsAccessory && isAccessory(l.title));
+      // Right product, but does it meet the benchmarks?
       const p = [];
-      if (sizeMismatch(wantedSizes, l.title)) p.push("different size");
-      p.push(...conflicts(product, l.title));
+      const needed = minReviews ?? autoMinReviews(l.price, R.currency);
+      l.unrated = l.rating == null || l.review_count == null;
       if (l.price == null) p.push("price not visible");
-      if (l.rating == null) p.push("rating not visible");
-      else if (l.rating < minRating) p.push(`rating ${l.rating} below ${minRating}`);
-      if (l.review_count == null) p.push("number of ratings not visible");
-      else if (l.review_count < minReviews) p.push(`only ${l.review_count} ratings`);
+      if (l.rating != null && l.rating < minRating) p.push(`rating ${l.rating} below ${minRating}`);
+      if (l.review_count != null && l.review_count < needed) p.push(`only ${l.review_count} rating${l.review_count === 1 ? "" : "s"}`);
       if (maxBudget && l.price != null && l.price > maxBudget) p.push("over budget");
+      const sellerRating = Number(/seller rated (\d\.\d)/.exec(l.signals)?.[1] || 0);
+      if (sellerRating && sellerRating < 3) p.push(`seller rated only ${sellerRating} out of 5`); // never left to the AI
       l.redFlags = fakeReviewSigns(l);
       if (l.redFlags.length >= 2) p.push(`possible fake reviews: ${l.redFlags.join(", ")}`);
       l.problems = p;
     }
     const byPrice = (a, b) => (a.price ?? Infinity) - (b.price ?? Infinity);
-    const passing = listings.filter((l) => !l.problems.length).sort(byPrice);
-    const failing = listings.filter((l) => l.problems.length).sort(byPrice);
-    const toJudge = passing.slice(0, MAX_JUDGED);
-    send({ type: "status", text: `Read ${listings.length} listings; ${passing.length} pass the rating and review minimums.` });
+    const right = listings.filter((l) => !l.wrong);
+    const failing = right.filter((l) => l.problems.length && l.match >= 0.5).sort(byPrice);
+    // Closest matches get checked first, then the cheapest among them, so a pricey product
+    // isn't crowded out by cheaper things that only resemble it.
+    const closest = (list, n) => list.sort((a, b) => Math.round(b.match * 4) - Math.round(a.match * 4) || byPrice(a, b)).slice(0, n).sort(byPrice);
+    const passing = right.filter((l) => !l.problems.length && !l.unrated);
+    const unrated = right.filter((l) => !l.problems.length && l.unrated && l.match >= 0.5);
+    const toJudge = [...closest(passing, MAX_JUDGED), ...closest(unrated, GROQ_KEY ? 5 : 3)];
+    send({ type: "status", text: `Read ${listings.length} listings; ${right.length} look like the right product.` });
 
     // 5. Build the result from code numbers + whatever the model has judged so far.
     const stores = [...new Set(listings.map((l) => l.platform))];
@@ -570,13 +646,15 @@ app.post("/api/search", async (req, res) => {
       toJudge.forEach((l, i) => {
         const j = judgements.find((x) => x.id === i + 1);
         if (j && !j.relevant) return; // wrong product
+        if (j?.is_off_brand && !includeOffBrand) return;
         const pending = !j && !done;
         const trust = j ? Math.max(0, Math.min(100, Math.round(j.trust_score))) : null;
         const problems = [];
         if (!j && done) problems.push("couldn't be checked");
         if (j && trust < 60) problems.push("seller trust is low");
         if (j?.review_authenticity === "low") problems.push("reviews look unreliable");
-        const facts = `${l.rating}★ from ${l.review_count.toLocaleString(R.locale)} ratings${trust != null ? `, trust ${trust}/100` : ""}.`;
+        if (l.unrated) problems.push("the store page didn't show its rating");
+        const facts = `${l.unrated ? "Rating not visible" : `${l.rating}★ from ${l.review_count.toLocaleString(R.locale)} ratings`}${trust != null ? `, trust ${trust}/100` : ""}.`;
         offers.push({
           title: l.title,
           brand: brandOf(l.title),
@@ -590,7 +668,10 @@ app.post("/api/search", async (req, res) => {
           rating: l.rating,
           review_count: l.review_count,
           trust_score: trust,
-          review_authenticity: j?.review_authenticity || null,
+          review_authenticity: l.unrated ? null : j?.review_authenticity || null,
+          not_stated: j?.not_stated || "",
+          unrated: l.unrated,
+          few_ratings: !l.unrated && l.review_count < 100,
           authenticity_notes: [j?.note, l.signals && `Listing shows: ${l.signals}.`].filter(Boolean).join(" "),
           pros: [],
           cons: [],
@@ -607,7 +688,7 @@ app.post("/api/search", async (req, res) => {
       // Cheaper listings that are the right product but failed on rating / reviews / budget.
       const cheapestGood = offers.find((o) => o.meets_criteria)?.price ?? Infinity;
       const rejected = failing
-        .filter((l) => l.price != null && l.price < cheapestGood && !l.problems.some((p) => /size|single-wall|not |wired|wireless|multi-pack/.test(p)))
+        .filter((l) => l.price != null && l.price < cheapestGood)
         .slice(0, 8)
         .map((l) => ({ title: l.title, platform: l.platform, price_display: money(l.price), url: l.url, reason: l.problems.join(", ") }));
 
@@ -616,6 +697,7 @@ app.post("/api/search", async (req, res) => {
         search_summary: `Compared ${listings.length} listings from ${stores.join(", ")}. ${consensus || ""}`.trim(),
         offers,
         rejected,
+        trust_checked: !done || !toJudge.length || judgements.length > 0,
         caveats: `Prices, ratings and rating counts were read directly from store pages. Trust and review checks by an AI model (${JUDGE_MODEL}), which can be wrong.`,
       };
     };
@@ -632,7 +714,7 @@ app.post("/api/search", async (req, res) => {
         .map((l, i) => {
           const off = l.mrp ? ` (list ${money(l.mrp)}, ${Math.round((1 - l.price / l.mrp) * 100)}% off)` : "";
           const seller = [l.seller && `seller ${l.seller}`, l.signals].filter(Boolean).join("; ");
-          return `[${i + 1}] ${l.title} | ${l.platform} | ${money(l.price)}${off} | ${l.rating}★ from ${l.review_count} ratings${seller ? ` | ${seller}` : ""}${l.redFlags.length ? ` | warning: ${l.redFlags.join(", ")}` : ""}`;
+          return `[${i + 1}] ${l.title} | ${l.platform} | ${money(l.price)}${off} | ${l.unrated ? "rating not visible" : `${l.rating}★ from ${l.review_count} ratings`}${seller ? ` | ${seller}` : ""}${l.redFlags.length ? ` | warning: ${l.redFlags.join(", ")}` : ""}`;
         })
         .join("\n");
       const reviewNotes = reviews.map((r) => `- ${r.title}: ${squash(r.content).slice(0, 300)}`).join("\n") || "none found";
@@ -640,6 +722,7 @@ app.post("/api/search", async (req, res) => {
       judged = await askModel({
         model: JUDGE_MODEL,
         schema: JudgeSchema,
+        onWait: (s) => send({ type: "status", text: `The free AI limit is busy. Checking trust in about ${s} seconds…` }),
         onText: (soFar) => {
           const items = completedItems(soFar, "judgements");
           if (items.length > shown) {

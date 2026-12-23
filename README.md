@@ -2,7 +2,7 @@
 
 Finds the **cheapest option that's actually worth buying** across e-commerce platforms. An offer only counts if it has:
 
-1. **Good ratings**: meets your minimum star rating and number of ratings
+1. **Good ratings**: meets your minimum star rating and number of ratings. On Auto, that's 100 ratings, 30 above ₹20,000 and 10 above ₹75,000, because costly items sell less
 2. **A trusted seller**: platform-fulfilled, brand store, or an established seller with clear returns
 3. **Genuine reviews**: verified purchases, a natural spread of star ratings, detailed reviews, and independent reviews from Reddit and review sites
 
@@ -44,9 +44,9 @@ Off-brand and generic products are included when they pass these checks. You can
 ## How it works
 
 1. If you add a photo, the local model identifies the product.
-2. Tavily searches your region's stores for listings and off-brand alternatives, and searches the wider web for independent reviews.
+2. Tavily searches your region's stores for the exact product, and searches the wider web for independent reviews.
 3. The app reads the price, rating and number of ratings from each listing. The local model judges how trustworthy each seller is and whether the reviews look genuine.
-4. The app checks every number the model gives against the listing's own text, so made-up figures get discarded. It also applies your rating, review-count and budget minimums. Offers that pass every check are shown cheapest first.
+4. The app checks every number the model gives against the listing's own text, so made-up figures get discarded. It also applies your rating, review-count and budget minimums. Listings must match the product first (model number, size, key features, not an accessory), and only then are they sorted by price. Sellers rated below 3 out of 5 are always rejected. If a store page doesn't show a rating, the listing appears separately and is never the winner.
 
 ## Tips
 

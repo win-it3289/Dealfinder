@@ -66,6 +66,7 @@ textarea, input, select { background: var(--aubergine); color: var(--chalk); bor
 .filters summary span { color: var(--dust); font-weight: 400; margin-left: 6px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; padding: 12px 6px 4px; }
 .grid label { display: grid; gap: 5px; font-size: 16px; }
+.grid small { display: block; color: var(--dust); }
 .grid label.check { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; }
 input[type="range"] { padding: 0; border: 0; height: 34px; }
 input[type="range"], input[type="checkbox"] { accent-color: var(--marigold); }
@@ -127,6 +128,7 @@ input[type="checkbox"] { width: 20px; height: 20px; }
 .offer .view { border-radius: 12px; padding: 9px 16px; background: var(--brinjal-2); font: 700 16px/1.2 var(--display); text-decoration: none; white-space: nowrap; }
 .offer .view:hover { background: #56456a; }
 .offer.pending .price, .offer.pending h3 { opacity: .65; }
+.confirm { margin: 7px 0 0; }
 .reason { margin: 7px 0 0; color: var(--rani); }
 .more { margin-top: 8px; }
 .more summary { cursor: pointer; width: fit-content; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
