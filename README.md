@@ -74,5 +74,5 @@ Online, the AI runs on Groq's free API instead of Ollama, so the app fits a free
 
 Good to know:
 - The free server sleeps after 15 minutes without use and takes about a minute to wake.
-- A search uses 4 Tavily credits, so 1,000 free credits is about 250 searches a month. Groq has its own daily limit.
+- A search uses 4 Tavily credits, so 1,000 free credits is about 250 searches a month. Tapping a "Find on …" button uses 1 more to look up that product's page. Groq has its own daily limit.
 - Services made from a public repository address don't update themselves: after pushing changes, press **Manual Deploy** on Render.

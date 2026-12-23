@@ -17,6 +17,7 @@ import express from "express";
 import { readFileSync, existsSync } from "node:fs";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { exactPage, pageKind, productUrl, storeSearch } from "./links.js";
 
 // ---------- Config (.env file or environment) ----------
 if (existsSync(".env")) {
@@ -51,7 +52,7 @@ async function requirePasscode(req, res, next) {
 
 const app = express();
 app.use(express.static("public"));
-app.use(["/api/search", "/api/unlock"], requirePasscode); // checked before any upload is read
+app.use(["/api/search", "/api/find", "/api/unlock"], requirePasscode); // checked before any upload is read
 app.use(express.json({ limit: "12mb" }));
 app.post("/api/unlock", (_req, res) => res.json({ ok: true }));
 
@@ -209,7 +210,6 @@ const num = (s) => {
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const squash = (t) => (t || "").replace(/\s+/g, " ").trim();
 const platformOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
-const isSearchPage = (url) => /[/?&](s|search|searchB|sch)[/?=]|\/search\b|[?&](k|q|keyword)=/i.test(url);
 
 // Product pages end with "similar products" carousels full of other items' prices: cut them off.
 const TAIL_MARKERS = /Similar Products|Customers who (?:viewed|bought)|Products related to this item|Frequently bought together|Sponsored products related|Hang on, loading content|You might be interested|Compare with similar items|Recently viewed/i;
@@ -233,16 +233,6 @@ function tidyTitle(t) {
     .replace(/\s*(?:Rs\.?\s?\d+ Price in India.*|Online at (?:Best|Low) Prices?.*|[-|:]\s*(?:Amazon|Flipkart|Meesho|Croma|JioMart|Myntra|Snapdeal|Walmart|Target|Best Buy|eBay)\b.*)$/i, "")
     .replace(/^(?:[\s|:.,-]+|₹\s?[\d,.]+|\d{1,3}(?:,\d{2,3})+(?:\.\d+)?)+/, "") // stray prices, but keep "55 inch …"
     .replace(/^(.{12,}?)\s+\1(?=\s|$)/, "$1"); // the same name printed twice
-}
-
-// A link that finds this exact product on the store (search pages don't give per-product links).
-function productLink(pageUrl, title) {
-  let origin;
-  try { origin = new URL(pageUrl).origin; } catch { return pageUrl; }
-  const q = encodeURIComponent(title.slice(0, 90));
-  if (/amazon\./.test(origin)) return `${origin}/s?k=${q}`;
-  if (/flipkart\./.test(origin)) return `${origin}/search?q=${q}`;
-  return pageUrl;
 }
 
 // Split a store search/category page into individual products.
@@ -271,7 +261,8 @@ function parseListingPage(text, page, R) {
       out.push({
         title,
         platform: page.platform,
-        url: productLink(page.url, title),
+        url: storeSearch(page.url, title), // Tavily's copy of a search page has no links to the products on it
+        direct: false,
         price: p > 0 ? p : null,
         mrp: mrp && mrp > p ? mrp : null,
         rating: Number(m[1]),
@@ -332,7 +323,8 @@ function parseProductPage(text, page, R) {
   return {
     title: cleanTitle(page.title),
     platform: page.platform,
-    url: page.url,
+    url: productUrl(page.url, page.url) || page.url,
+    direct: true,
     price,
     mrp: mrp && price && mrp > price ? mrp : null,
     rating: ratingM ? Number(ratingM[1]) : null,
@@ -504,6 +496,21 @@ app.get("/api/health", async (_req, res) => {
 });
 app.get("/api/regions", (_req, res) => res.json(Object.keys(REGIONS)));
 
+// ---------- Find one product's own page, when its button is tapped (1 Tavily credit, then remembered for 6 hours) ----------
+app.post("/api/find", async (req, res) => {
+  const { title, url } = req.body || {};
+  const store = platformOf(url);
+  const region = Object.values(REGIONS).find((r) => r.stores.some((s) => store === s || store.endsWith(`.${s}`)));
+  if (typeof title !== "string" || !title.trim() || !region) return res.status(400).json({ error: "Unknown product or store." });
+  try {
+    const results = await tavily({ query: title.slice(0, 200), search_depth: "basic", max_results: 20, country: region.country, include_domains: [store] });
+    res.json({ url: exactPage(title, results, url) });
+  } catch (err) {
+    console.error(err);
+    res.json({ url: null }); // the button opens a store search instead
+  }
+});
+
 // ---------- Search endpoint (streams NDJSON progress events) ----------
 app.post("/api/search", async (req, res) => {
   const { query = "", image, region = "India", minRating = 4, minReviews = null, includeOffBrand = true, maxBudget } = req.body || {};
@@ -582,7 +589,7 @@ app.post("/api/search", async (req, res) => {
 
     // 3. Read every page into individual listings.
     const seenUrl = new Set();
-    const seenTitle = new Set();
+    const seenTitle = new Map();
     const listings = [];
     const reviews = [];
     for (const r of results.flat()) {
@@ -590,13 +597,21 @@ app.post("/api/search", async (req, res) => {
       seenUrl.add(r.url);
       if (r.kind === "review") { reviews.push(r); continue; }
       const page = { url: r.url, title: r.title, platform: platformOf(r.url) };
+      const kind = pageKind(r.url);
+      if (kind === "other") continue; // a store's home or category page isn't a product
       const text = squash(`${r.raw_content || r.content || ""}`);
       send({ type: "fetch", text: r.url });
-      const found = isSearchPage(r.url) ? parseListingPage(text, page, R) : [parseProductPage(text, page, R)];
+      const found = kind === "search" ? parseListingPage(text, page, R) : [parseProductPage(text, page, R)];
       for (const l of found) {
-        const key = `${l.platform}|${l.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 50)}`;
-        if (seenTitle.has(key)) continue;
-        seenTitle.add(key);
+        const name = l.title.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const key = `${l.platform}|${name.slice(0, 50)}`;
+        const same = seenTitle.get(key);
+        if (same) {
+          // Already listed from a search page. If this is that exact item's own page, take its address.
+          if (!same.l.direct && l.direct && same.name === name) Object.assign(same.l, { url: l.url, direct: true });
+          continue;
+        }
+        seenTitle.set(key, { l, name });
         listings.push(l);
       }
     }
@@ -665,6 +680,7 @@ app.post("/api/search", async (req, res) => {
           currency: R.currency,
           price_display: money(l.price),
           url: l.url,
+          direct: l.direct,
           rating: l.rating,
           review_count: l.review_count,
           trust_score: trust,
@@ -690,7 +706,7 @@ app.post("/api/search", async (req, res) => {
       const rejected = failing
         .filter((l) => l.price != null && l.price < cheapestGood)
         .slice(0, 8)
-        .map((l) => ({ title: l.title, platform: l.platform, price_display: money(l.price), url: l.url, reason: l.problems.join(", ") }));
+        .map((l) => ({ title: l.title, platform: l.platform, price_display: money(l.price), url: l.url, direct: l.direct, reason: l.problems.join(", ") }));
 
       return {
         product_identified: product,
