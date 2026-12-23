@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#17181b" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="icon-192.png" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<title>DealFinder</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <div class="logo">◐</div>
+    <div>
+      <h1>DealFinder</h1>
+      <p class="sub">Cheapest option that's well rated, sold by trusted sellers and backed by genuine reviews. <span id="modelTag" class="pill"></span></p>
+    </div>
+  </header>
+
+  <section id="setup" class="card setup" hidden></section>
+  <button type="button" id="install" class="btn install" hidden>Install app</button>
+
+  <form id="lock" class="card lock" hidden>
+    <label for="passcode">Enter your passcode to use DealFinder</label>
+    <div class="row">
+      <input type="password" id="passcode" autocomplete="current-password" required />
+      <button type="submit" class="btn">Unlock</button>
+    </div>
+    <p id="lockError" class="why" role="alert" hidden></p>
+  </form>
+
+  <form id="form" class="card search">
+    <label class="drop" id="drop" title="Add a photo">
+      <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+      <img id="preview" alt="" hidden />
+      <span id="dropIcon">＋<small>Photo</small></span>
+      <button type="button" id="clearImg" class="x" hidden aria-label="Remove photo">×</button>
+    </label>
+    <textarea id="query" rows="2" placeholder="Product name or description, e.g. “wireless earbuds with ANC under 3000” or “stainless steel 1L insulated bottle”"></textarea>
+    <button type="submit" id="go" class="btn">Find deals</button>
+  </form>
+
+  <details class="card filters">
+    <summary>Benchmarks &amp; filters</summary>
+    <div class="grid">
+      <label>Region
+        <select id="region"></select>
+      </label>
+      <label>Min rating <output id="ratingOut">4.0</output>
+        <input type="range" id="minRating" min="3" max="4.8" step="0.1" value="4" />
+      </label>
+      <label>Min reviews
+        <input type="number" id="minReviews" min="0" step="10" value="100" />
+      </label>
+      <label>Max budget <span class="muted">(optional)</span>
+        <input type="number" id="maxBudget" min="0" placeholder="Any" />
+      </label>
+      <label class="check"><input type="checkbox" id="offBrand" checked /> Include off-brand / generic items</label>
+    </div>
+  </details>
+
+  <section id="progress" class="card progress" hidden>
+    <div class="row"><span class="spinner"></span><span id="statusText">Searching…</span></div>
+    <ul id="log"></ul>
+  </section>
+
+  <section id="error" class="card error" hidden></section>
+  <section id="results"></section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
