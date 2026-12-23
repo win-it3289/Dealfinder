@@ -237,7 +237,7 @@ function render(data, done = true) {
   if (weak.length) out.push(`<h2 class="group">${unchecked ? "Trust not checked yet" : "Didn't make the cut"}</h2>`, ...weak.map(offerRow));
   if (data.rejected?.length) {
     out.push(`<h2 class="group">${winner ? "Cheaper, but we'd skip these" : "Right product, but we'd skip these"}</h2><ul class="rejects">${data.rejected
-      .map((r) => `<li><s>${esc(r.price_display)}</s><a class="clamp" href="${safeUrl(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a><span class="why">${esc(sentence(r.reason))}</span></li>`)
+      .map((r) => `<li><s>${esc(r.price_display)}</s><a class="clamp" href="${safeUrl(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a><span class="why">${esc(sentence(r.reason))}${r.direct === false ? ". Opens a store search" : ""}</span></li>`)
       .join("")}</ul>`);
   }
   out.push(`<p class="note">${esc(data.caveats)} Prices change often, so check the store before you buy.</p>`);
@@ -253,6 +253,8 @@ function nothingPassed(data, unrated) {
   return "We couldn't find this exact product with a price in these stores. Try the brand and model name, or leave out a detail.";
 }
 
+// Without the product's own address, the button says it opens a store search.
+const linkText = (o) => (o.direct === false ? "Search" : "View");
 const sentence = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const store = (o) => `${esc(o.platform)}${o.seller ? `, sold by ${esc(o.seller)}` : ""}`;
 function facts(o) {
@@ -280,7 +282,7 @@ function winnerTag(o, next) {
     <div class="store">${store(o)}</div>
     ${facts(o)}
     ${confirm(o)}
-    <a class="btn" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer">View on ${esc(o.platform)}</a>
+    <a class="btn" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer">${linkText(o)} on ${esc(o.platform)}</a>
     ${why(o)}
   </article>`;
 }
@@ -297,6 +299,6 @@ function offerRow(o) {
       ${fail ? `<p class="reason">${esc(sentence(fail))}</p>` : ""}
       ${o.pending ? "" : why(o)}
     </div>
-    <a class="view" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="View ${esc(o.title)} on ${esc(o.platform)}">View</a>
+    <a class="view${o.direct === false ? " search" : ""}" href="${safeUrl(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${linkText(o)} ${o.direct === false ? "for " : ""}${esc(o.title)} on ${esc(o.platform)}">${o.direct === false ? `Search on ${esc(o.platform)}` : "View"}</a>
   </article>`;
 }

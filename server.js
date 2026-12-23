@@ -17,6 +17,7 @@ import express from "express";
 import { readFileSync, existsSync } from "node:fs";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { linkFor, pageKind, productUrl, readPage, storeSearch } from "./links.js";
 
 // ---------- Config (.env file or environment) ----------
 if (existsSync(".env")) {
@@ -209,7 +210,6 @@ const num = (s) => {
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const squash = (t) => (t || "").replace(/\s+/g, " ").trim();
 const platformOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
-const isSearchPage = (url) => /[/?&](s|search|searchB|sch)[/?=]|\/search\b|[?&](k|q|keyword)=/i.test(url);
 
 // Product pages end with "similar products" carousels full of other items' prices: cut them off.
 const TAIL_MARKERS = /Similar Products|Customers who (?:viewed|bought)|Products related to this item|Frequently bought together|Sponsored products related|Hang on, loading content|You might be interested|Compare with similar items|Recently viewed/i;
@@ -235,18 +235,8 @@ function tidyTitle(t) {
     .replace(/^(.{12,}?)\s+\1(?=\s|$)/, "$1"); // the same name printed twice
 }
 
-// A link that finds this exact product on the store (search pages don't give per-product links).
-function productLink(pageUrl, title) {
-  let origin;
-  try { origin = new URL(pageUrl).origin; } catch { return pageUrl; }
-  const q = encodeURIComponent(title.slice(0, 90));
-  if (/amazon\./.test(origin)) return `${origin}/s?k=${q}`;
-  if (/flipkart\./.test(origin)) return `${origin}/search?q=${q}`;
-  return pageUrl;
-}
-
 // Split a store search/category page into individual products.
-function parseListingPage(text, page, R) {
+function parseListingPage(text, page, R, links = []) {
   const sym = escRe(R.symbol);
   const price = `${sym}\\s?([\\d,]+(?:\\.\\d{2})?)`;
   const patterns = [
@@ -260,18 +250,21 @@ function parseListingPage(text, page, R) {
   for (const re of patterns) {
     let last = 0;
     for (const m of text.matchAll(re)) {
+      const from = last;
       const before = text.slice(Math.max(last, m.index - 320), m.index);
       last = m.index + m[0].length;
       const parts = before.split(BOUNDARY);
       const title = cleanTitle(parts[parts.length - 1]);
       if (title.length < 15 || /class=|&lt;|&gt;/.test(title)) continue;
       if (/currently unavailable/i.test(parts[parts.length - 1])) continue;
+      const direct = linkFor(title, links, { from, titleAt: m.index - parts[parts.length - 1].length, ratingAt: m.index, to: last });
       const p = num(m[4]);
       const mrp = m[5] ? num(m[5]) : null;
       out.push({
         title,
         platform: page.platform,
-        url: productLink(page.url, title),
+        url: direct || storeSearch(page.url, title),
+        direct: Boolean(direct),
         price: p > 0 ? p : null,
         mrp: mrp && mrp > p ? mrp : null,
         rating: Number(m[1]),
@@ -332,7 +325,8 @@ function parseProductPage(text, page, R) {
   return {
     title: cleanTitle(page.title),
     platform: page.platform,
-    url: page.url,
+    url: productUrl(page.url, page.url) || page.url,
+    direct: true,
     price,
     mrp: mrp && price && mrp > price ? mrp : null,
     rating: ratingM ? Number(ratingM[1]) : null,
@@ -572,7 +566,7 @@ app.post("/api/search", async (req, res) => {
           query: s.q,
           search_depth: "basic",
           max_results: s.kind === "listing" ? 8 : 6,
-          include_raw_content: s.kind === "listing" ? "text" : false,
+          include_raw_content: s.kind === "listing" ? "markdown" : false,
           country: R.country,
           ...(s.domains ? { include_domains: s.domains } : {}),
         }).then((rs) => rs.map((r) => ({ ...r, kind: s.kind }))),
@@ -590,9 +584,11 @@ app.post("/api/search", async (req, res) => {
       seenUrl.add(r.url);
       if (r.kind === "review") { reviews.push(r); continue; }
       const page = { url: r.url, title: r.title, platform: platformOf(r.url) };
-      const text = squash(`${r.raw_content || r.content || ""}`);
+      const kind = pageKind(r.url);
+      if (kind === "other") continue; // a store's home or category page isn't a product
+      const { text, links } = readPage(r.raw_content || r.content, r.url);
       send({ type: "fetch", text: r.url });
-      const found = isSearchPage(r.url) ? parseListingPage(text, page, R) : [parseProductPage(text, page, R)];
+      const found = kind === "search" ? parseListingPage(text, page, R, links) : [parseProductPage(text, page, R)];
       for (const l of found) {
         const key = `${l.platform}|${l.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 50)}`;
         if (seenTitle.has(key)) continue;
@@ -665,6 +661,7 @@ app.post("/api/search", async (req, res) => {
           currency: R.currency,
           price_display: money(l.price),
           url: l.url,
+          direct: l.direct,
           rating: l.rating,
           review_count: l.review_count,
           trust_score: trust,
@@ -690,7 +687,7 @@ app.post("/api/search", async (req, res) => {
       const rejected = failing
         .filter((l) => l.price != null && l.price < cheapestGood)
         .slice(0, 8)
-        .map((l) => ({ title: l.title, platform: l.platform, price_display: money(l.price), url: l.url, reason: l.problems.join(", ") }));
+        .map((l) => ({ title: l.title, platform: l.platform, price_display: money(l.price), url: l.url, direct: l.direct, reason: l.problems.join(", ") }));
 
       return {
         product_identified: product,
