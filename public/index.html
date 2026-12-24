@@ -20,7 +20,10 @@
       <svg viewBox="0 0 48 48" aria-hidden="true"><path class="tag-shape" d="M25 5h14a4 4 0 0 1 4 4v14a5 5 0 0 1-1.500 3.500L26.500 41.500a5 5 0 0 1-7 0L6.500 28.500a5 5 0 0 1 0-7L21.500 6.500A5 5 0 0 1 25 5z"/><circle class="tag-hole" cx="35.500" cy="12.500" r="3"/><path class="tag-tick" d="M16 25l6 6 10-11"/></svg>
       Pakka
     </a>
-    <button type="button" id="install" class="ghost" hidden>Install app</button>
+    <div class="tools">
+      <a id="trackedLink" class="ghost" href="#tracked" hidden>Tracked</a>
+      <button type="button" id="install" class="ghost" hidden>Install app</button>
+    </div>
   </header>
 
   <div class="hero">
@@ -97,8 +100,10 @@
 
   <section id="error" class="panel error" role="alert" hidden></section>
   <section id="results"></section>
+  <section id="tracked" class="tracked" aria-label="Tracked prices" hidden></section>
   <footer><span id="modelTag"></span></footer>
 </main>
+<script src="tracked.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

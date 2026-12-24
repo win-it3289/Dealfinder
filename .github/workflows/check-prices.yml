@@ -1,0 +1,25 @@
+# Wakes Pakka once a day so it can save prices and email any drops.
+# Needs two repository secrets: PAKKA_URL (your .onrender.com address) and CHECK_TOKEN (same value as on Render).
+name: Check prices
+on:
+  schedule:
+    - cron: "47 3 * * *" # 9:17 am in India
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PAKKA_URL: ${{ secrets.PAKKA_URL }}
+      CHECK_TOKEN: ${{ secrets.CHECK_TOKEN }}
+    steps:
+      - name: Check prices
+        run: |
+          if [ -z "$PAKKA_URL" ] || [ -z "$CHECK_TOKEN" ]; then
+            echo "::notice::Price tracking isn't set up: add the PAKKA_URL and CHECK_TOKEN secrets."
+            exit 0
+          fi
+          # The free server sleeps when idle and takes about a minute to wake.
+          curl -sS --fail --retry 8 --retry-delay 15 --retry-all-errors --max-time 90 -o /dev/null "${PAKKA_URL%/}/api/health"
+          curl -sS --fail-with-body --max-time 300 -X POST -H "x-check-token: $CHECK_TOKEN" "${PAKKA_URL%/}/api/check-prices"

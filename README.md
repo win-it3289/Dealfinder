@@ -76,3 +76,26 @@ Good to know:
 - The free server sleeps after 15 minutes without use and takes about a minute to wake.
 - A search uses 4 Tavily credits, so 1,000 free credits is about 250 searches a month. Tapping a "Find on …" button uses 1 more to look up that product's page. Groq has its own daily limit.
 - Services made from a public repository address don't update themselves: after pushing changes, press **Manual Deploy** on Render.
+
+## Track prices (optional)
+
+Tap **Track price** under a result. Pakka saves that product's price once a day, charts it on the **Tracked** page, and emails you when it falls 3% or more below its highest price since the last email. Without the settings below, the buttons stay hidden and everything else works as before.
+
+| Part | What it uses | Cost |
+|---|---|---|
+| Stored prices | **PostgreSQL** on Neon | Free plan, no card |
+| Email | **Resend** | Free plan. Without your own domain it only sends to the address you signed up with |
+| Daily check | A **GitHub Actions** timer that wakes the server | Free for public repositories |
+
+1. Create a project at https://neon.com and copy its connection string.
+2. Sign up at https://resend.com with the email address that should get the alerts, then create an API key.
+3. Make up a random text of 16 or more characters. This is your check token.
+4. On Render, add the environment variables `DATABASE_URL` (the Neon string), `RESEND_API_KEY`, `ALERT_EMAIL` (your Resend address) and `CHECK_TOKEN`, then deploy. The tables are created by themselves.
+5. On GitHub, open the repository's **Settings > Secrets and variables > Actions** and add two repository secrets: `PAKKA_URL` (your `https://….onrender.com` address) and `CHECK_TOKEN` (the same text as on Render).
+6. To test it, open the **Actions** tab, choose **Check prices**, then **Run workflow**.
+
+Good to know:
+- Adding a product uses up to 2 Tavily credits. The daily check uses 1 credit for every 5 products, so 10 products use about 60 a month. You can track up to 50.
+- Some store pages don't show a price on some days. Those days are left out of the chart.
+- GitHub pauses the timer after 60 days without activity in the repository. It can be switched back on in the **Actions** tab.
+- To run the database tests, set `TEST_DATABASE_URL` to an empty PostgreSQL database. The tests delete the tables in it, so never use your real one.
