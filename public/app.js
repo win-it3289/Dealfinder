@@ -30,6 +30,7 @@ $("lock").addEventListener("submit", async (e) => {
   $("lock").hidden = true;
   $("form").hidden = false;
   $("intro").hidden = false;
+  loadTracked();
 });
 
 // ---------- Setup ----------
@@ -40,6 +41,7 @@ fetch("/api/health")
   .then((h) => {
     clearTimeout(waking);
     if (h.locked && !passcode) showLock();
+    if (h.tracking) enableTracking();
     const todo = [];
     if (h.online) {} // AI runs on Groq, nothing to install
     else if (!h.ollama) todo.push("Start the <b>Ollama</b> app (install it from ollama.com if needed).");
@@ -326,6 +328,7 @@ function winnerTag(o, next) {
     ${facts(o)}
     ${confirm(o)}
     <a class="btn" ${linkTo(o)} target="_blank" rel="noopener noreferrer">${linkText(o)}</a>
+    ${trackButton(o)}
     ${why(o)}
   </article>`;
 }
@@ -340,6 +343,7 @@ function offerRow(o) {
       ${facts(o)}
       ${confirm(o)}
       ${fail ? `<p class="reason">${esc(sentence(fail))}</p>` : ""}
+      ${trackButton(o)}
       ${o.pending ? "" : why(o)}
     </div>
     <a class="view${isDirect(o) ? "" : " search"}" ${linkTo(o)} target="_blank" rel="noopener noreferrer" aria-label="${linkText(o)}: ${esc(o.title)}">${isDirect(o) ? "View" : linkText(o)}</a>

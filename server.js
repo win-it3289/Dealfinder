@@ -18,6 +18,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { exactPage, pageKind, productUrl, storeSearch } from "./links.js";
+import { createTracker, readPrice, resendSender } from "./tracker.js";
 
 // ---------- Config (.env file or environment) ----------
 if (existsSync(".env")) {
@@ -52,7 +53,7 @@ async function requirePasscode(req, res, next) {
 
 const app = express();
 app.use(express.static("public"));
-app.use(["/api/search", "/api/find", "/api/unlock"], requirePasscode); // checked before any upload is read
+app.use(["/api/search", "/api/find", "/api/unlock", "/api/track", "/api/tracked"], requirePasscode); // checked before any upload is read
 app.use(express.json({ limit: "12mb" }));
 app.post("/api/unlock", (_req, res) => res.json({ ok: true }));
 
@@ -190,11 +191,12 @@ async function tavily(body) {
   cacheSet(tavilyCache, key, results);
   return results;
 }
-async function tavilyFetch(body) {
-  const res = await fetch("https://api.tavily.com/search", {
+async function tavilyFetch(body, endpoint = "search") {
+  const res = await fetch(`https://api.tavily.com/${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${TAVILY_KEY()}` },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
   });
   if (res.status === 401) throw new Error("Tavily rejected the API key. Check TAVILY_API_KEY in your .env file.");
   if (res.status === 432 || res.status === 429) throw new Error("Tavily free-plan limit reached for now. Try again later.");
@@ -209,6 +211,10 @@ const num = (s) => {
 };
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const squash = (t) => (t || "").replace(/\s+/g, " ").trim();
+const formatPrice = (v, R) => {
+  const frac = Number.isInteger(v) ? 0 : 2;
+  return `${R.symbol}${v.toLocaleString(R.locale, { minimumFractionDigits: frac, maximumFractionDigits: frac })}`;
+};
 const platformOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
 
 // Product pages end with "similar products" carousels full of other items' prices: cut them off.
@@ -481,7 +487,7 @@ Keep each note very short. Some listings have no visible rating: judge relevance
 
 // ---------- Health check (shown as a banner in the UI) ----------
 app.get("/api/health", async (_req, res) => {
-  const status = { model: MODEL, ollama: false, modelReady: false, tavily: Boolean(TAVILY_KEY()), online: Boolean(GROQ_KEY), hosted: HOSTED, locked: Boolean(PASSCODE) };
+  const status = { model: MODEL, ollama: false, modelReady: false, tavily: Boolean(TAVILY_KEY()), online: Boolean(GROQ_KEY), hosted: HOSTED, locked: Boolean(PASSCODE), tracking: Boolean(tracker) };
   if (GROQ_KEY) return res.json({ ...status, model: JUDGE_MODEL });
   try {
     const tags = await (await fetch(`${OLLAMA}/api/tags`)).json();
@@ -497,19 +503,84 @@ app.get("/api/health", async (_req, res) => {
 app.get("/api/regions", (_req, res) => res.json(Object.keys(REGIONS)));
 
 // ---------- Find one product's own page, when its button is tapped (1 Tavily credit, then remembered for 6 hours) ----------
+const regionOf = (url) => Object.keys(REGIONS).find((name) => REGIONS[name].stores.some((s) => `.${platformOf(String(url))}`.endsWith(`.${s}`)));
+async function findProduct(title, url, region) {
+  const results = await tavily({ query: title.slice(0, 200), search_depth: "basic", max_results: 20, country: REGIONS[region].country, include_domains: [platformOf(url)] });
+  return exactPage(title, results, url);
+}
 app.post("/api/find", async (req, res) => {
   const { title, url } = req.body || {};
-  const store = platformOf(url);
-  const region = Object.values(REGIONS).find((r) => r.stores.some((s) => store === s || store.endsWith(`.${s}`)));
+  const region = regionOf(url);
   if (typeof title !== "string" || !title.trim() || !region) return res.status(400).json({ error: "Unknown product or store." });
   try {
-    const results = await tavily({ query: title.slice(0, 200), search_depth: "basic", max_results: 20, country: region.country, include_domains: [store] });
-    res.json({ url: exactPage(title, results, url) });
+    res.json({ url: await findProduct(title, url, region) });
   } catch (err) {
     console.error(err);
     res.json({ url: null }); // the button opens a store search instead
   }
 });
+
+// ---------- Price tracking (on when DATABASE_URL is set) ----------
+// Today's prices for a list of products. Tavily charges 1 credit for every 5 pages it can read.
+async function fetchPrices(items) {
+  const prices = new Map();
+  for (let i = 0; i < items.length; i += 20) { // Tavily takes 20 addresses at a time
+    const batch = items.slice(i, i + 20);
+    for (const r of await tavilyFetch({ urls: batch.map((b) => b.url), extract_depth: "basic", format: "text" }, "extract")) {
+      const item = batch.find((b) => b.url === r.url);
+      if (!item) continue;
+      const R = REGIONS[item.region];
+      prices.set(r.url, readPrice(squash(r.raw_content), r.url, R.symbol, (text, url) => parseProductPage(text, { url, title: "", platform: platformOf(url) }, R).price));
+    }
+  }
+  return prices;
+}
+const ALERT_EMAIL = process.env.ALERT_EMAIL || "";
+const CHECK_TOKEN = process.env.CHECK_TOKEN || ""; // lets the daily timer start a check without knowing your passcode
+const canEmail = Boolean(process.env.RESEND_API_KEY && ALERT_EMAIL);
+const tracker = process.env.DATABASE_URL
+  ? createTracker({
+      databaseUrl: process.env.DATABASE_URL,
+      fetchPrices,
+      sendEmail: canEmail ? resendSender(process.env.RESEND_API_KEY, ALERT_EMAIL) : null,
+      money: (v, region) => formatPrice(v, REGIONS[region]),
+      appUrl: process.env.RENDER_EXTERNAL_URL || "", // Render sets this itself
+    })
+  : null;
+const withTracker = (handler) => async (req, res) => {
+  if (!tracker) return res.status(503).json({ error: "Price tracking isn't set up on this server yet." });
+  try {
+    await handler(req, res);
+  } catch (err) {
+    console.error(err);
+    res.status(err.status || 502).json({ error: err.status ? err.message : "Price tracking isn't responding. Try again in a minute." });
+  }
+};
+const forApp = ({ region, ...item }) => ({ ...item, symbol: REGIONS[region].symbol, locale: REGIONS[region].locale });
+
+app.get("/api/tracked", withTracker(async (_req, res) => res.json({ email: canEmail, items: (await tracker.list()).map(forApp) })));
+app.post("/api/track", withTracker(async (req, res) => {
+  const { title, url } = req.body || {};
+  const region = regionOf(url);
+  if (typeof title !== "string" || !title.trim() || !region) return res.status(400).json({ error: "Unknown product or store." });
+  const page = pageKind(url) === "product" ? productUrl(url, url) || url : await findProduct(title, url, region);
+  if (!page) return res.status(404).json({ error: "Couldn't find this product's own page, so its price can't be tracked." });
+  res.json(forApp(await tracker.add({ url: page, title: title.trim().slice(0, 200), platform: platformOf(page), region })));
+}));
+app.delete("/api/track/:id", withTracker(async (req, res) => {
+  if (!/^\d{1,9}$/.test(req.params.id)) return res.status(400).json({ error: "Unknown product." });
+  await tracker.remove(Number(req.params.id));
+  res.json({ ok: true });
+}));
+// Started once a day by .github/workflows/check-prices.yml. Its log is public, so the answer holds only counts.
+app.post("/api/check-prices", withTracker(async (req, res) => {
+  if (CHECK_TOKEN.length < 16) return res.status(503).json({ error: "Set CHECK_TOKEN (at least 16 characters) in the hosting settings." });
+  if (!timingSafeEqual(sha(req.get("x-check-token") || ""), sha(CHECK_TOKEN))) {
+    await new Promise((r) => setTimeout(r, 1000));
+    return res.status(401).json({ error: "Wrong token." });
+  }
+  res.json(await tracker.check());
+}));
 
 // ---------- Search endpoint (streams NDJSON progress events) ----------
 app.post("/api/search", async (req, res) => {
@@ -523,11 +594,7 @@ app.post("/api/search", async (req, res) => {
   res.on("close", () => (aborted = true));
   const send = (obj) => !aborted && res.write(JSON.stringify(obj) + "\n");
   const R = REGIONS[region] || REGIONS.India;
-  const money = (v) => {
-    if (v == null) return "See store";
-    const frac = Number.isInteger(v) ? 0 : 2;
-    return `${R.symbol}${v.toLocaleString(R.locale, { minimumFractionDigits: frac, maximumFractionDigits: frac })}`;
-  };
+  const money = (v) => (v == null ? "See store" : formatPrice(v, R));
 
   // Same text search with the same filters in the last hour? Answer instantly.
   const cacheKey = image ? null : JSON.stringify([query.trim().toLowerCase(), region, minRating, minReviews, includeOffBrand, maxBudget || null]);
