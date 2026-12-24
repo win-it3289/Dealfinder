@@ -135,6 +135,7 @@ $("form").addEventListener("submit", async (e) => {
   if (!query && !imageData) return showError("Type a product name or description, or add a photo.");
 
   $("go").disabled = true;
+  sampleDate = "";
   $("error").hidden = true;
   $("results").innerHTML = "";
   $("log").innerHTML = "";
@@ -199,6 +200,27 @@ $("form").addEventListener("submit", async (e) => {
   }
 });
 
+// ---------- Sample: one real search saved earlier. Nothing is looked up, so it works without the passcode. ----------
+let sampleDate = ""; // set while the sample is on screen
+$("sample").addEventListener("click", async () => {
+  $("sample").disabled = true;
+  $("error").hidden = true;
+  try {
+    const res = await fetch("/sample.json");
+    if (!res.ok) throw new Error();
+    const saved = await res.json();
+    if ($("go").disabled) return; // a live search was started meanwhile
+    sampleDate = new Date(saved.saved_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
+    render(saved.data);
+    document.body.classList.add("searched");
+    window.scrollTo(0, 0);
+  } catch {
+    showError("The sample couldn't be loaded. Check your connection and try again.");
+  } finally {
+    $("sample").disabled = false;
+  }
+});
+
 function setStatus(t) { $("statusText").textContent = t; }
 function addLog(kind, text) {
   const li = document.createElement("li");
@@ -227,7 +249,9 @@ function render(data, done = true) {
   const winner = good[0] && (good[0].price ?? Infinity) <= cheapestPending ? good[0] : null;
   const others = winner ? good.slice(1) : good;
 
-  const out = [`<div class="found"><h2>${esc(data.product_identified)}</h2><p>${esc(data.search_summary)}</p></div>`];
+  const out = [];
+  if (sampleDate) out.push(`<div class="panel saved"><strong>Saved sample from ${esc(sampleDate)}</strong>This is a real search saved on that day, not a live one. Prices and ratings may have changed.</div>`);
+  out.push(`<div class="found"><h2>${esc(data.product_identified)}</h2><p>${esc(data.search_summary)}</p></div>`);
   if (winner) out.push(winnerTag(winner, good[1]));
   else if (done) out.push(`<div class="panel">${esc(nothingPassed(data, unrated))}</div>`);
 
@@ -259,9 +283,10 @@ function nothingPassed(data, unrated) {
 // If it can't be found, the store search opens instead and the button says so.
 const lookedUp = new Map(); // store search address -> the product's address, or null if not found
 const isDirect = (o) => o.direct !== false || Boolean(lookedUp.get(o.url));
-const linkText = (o) => `${isDirect(o) ? "View" : lookedUp.has(o.url) ? "Search" : "Find"} on ${esc(o.platform)}`;
+const noLookup = (o) => Boolean(sampleDate) || lookedUp.has(o.url); // the sample never looks anything up
+const linkText = (o) => `${isDirect(o) ? "View" : noLookup(o) ? "Search" : "Find"} on ${esc(o.platform)}`;
 const linkTo = (o) =>
-  `href="${safeUrl(lookedUp.get(o.url) || o.url)}"${o.direct === false && !lookedUp.has(o.url) ? ` data-find="${esc(o.title)}" data-store="${esc(o.platform)}"` : ""}`;
+  `href="${safeUrl(lookedUp.get(o.url) || o.url)}"${o.direct === false && !noLookup(o) ? ` data-find="${esc(o.title)}" data-store="${esc(o.platform)}"` : ""}`;
 
 $("results").addEventListener("click", async (e) => {
   const a = e.target.closest("a[data-find]");
